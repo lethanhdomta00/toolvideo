@@ -109,6 +109,25 @@ class Pipeline(unittest.TestCase):
         self.assertEqual(TestClient(app).post('/api/accounts',json={'label':'evil'}).status_code,403)
         self.assertEqual(self.client.post('/api/projects',json={'title':'x','scenes':[{'action':'A'}],'bgm':'../file'}).status_code,422)
 
+    def test_prompt_case_and_ai_chapters(self):
+        from backend.app.core.prompt_composer import compose
+        from backend.app.core.story_planner import timed_ai
+        project={'aspect':'16:9','style':{'visual':'film','palette':'warm','motion':'slow','forbidden':''},
+                 'characters':[{'name':'Milo','visual':'yellow puppy','wardrobe':'blue collar','voice':'soft','refs':['milo.png']}],
+                 'voice':{'mode':'muse','language':'unknown-lang','gender':'male','tone':'warm'}}
+        scene={'duration':5,'characters':[' milo '],'location':'porch','time':'day','camera':'wide',
+               'emotion_start':'calm','emotion_end':'happy','action':'runs','dialogue':''}
+        prompt,refs=compose(project,scene,None)
+        self.assertIn('Lock Milo:',prompt)
+        self.assertEqual(refs,['milo.png'])
+        self.assertIn('Vietnamese',prompt)
+        scenes=timed_ai('story',['Milo'],5,3,ask=lambda _:{'continuity':'ok','scenes':[
+            {'action':'a','chapter':1,'characters':['milo']},
+            {'action':'b','chapter':2,'characters':['Milo ']},
+            {'action':'c','chapter':1,'characters':['Milo']}]})
+        self.assertEqual([s['chapter'] for s in scenes],[1,2,2])
+        self.assertEqual([s['characters'] for s in scenes],[['Milo'],['Milo'],['Milo']])
+
     def test_receive_existing(self):
         from backend.app.drivers.muse_web_driver import MuseDriver
         from backend.app.database import project

@@ -115,13 +115,16 @@ def timed_ai(text,names,duration,count,name=None,*,ask=None,voice=None):
     from ..schemas import Scene
     result=[]
     summary=''
+    last_chapter=1
+    name_map={n.strip().casefold():n for n in names if isinstance(n,str)}
     for start in range(0,count,10):
         size=min(10,count-start)
         system=f"""Write an original coherent film in the language of the user brief.
 Total {count} shots, {duration} seconds each. Write ONLY shots {start+1} to {start+size}.
 Output JSON {{"continuity":"short running summary with consistent appearance, setting, unresolved goals",
-"scenes":[{{"title":"","action":"","camera":"","location":"","time":"","dialogue":"",
+"scenes":[{{"chapter":{last_chapter},"title":"","action":"","camera":"","location":"","time":"","dialogue":"",
 "characters":[],"emotion_start":"","emotion_end":""}}]}}. Exactly {size} scenes.
+Start chapter at {last_chapter} and increment only on major location or time breaks.
 Write concrete visible actions that advance the plot. Maintain identity, costume, lighting and screen direction.
 Use only these names for characters: {json.dumps(names,ensure_ascii=False)}.
 Pace the beginning, conflict, climax and ending across the entire film. Resolve only on the final shot.
@@ -135,16 +138,28 @@ Use a continuous timeline. Do not restate the synopsis or repeat prior actions."
                 if len(batch)!=size:
                     raise ValueError
                 shots=[]
+                cur_chapter=last_chapter
                 for row in batch:
-                    scene=Scene.model_validate({**row,'duration':duration,'chapter':1,'transition':'cut','extend':False})
-                    if set(scene.characters)-set(names):
+                    raw_chars=row.get('characters',[])
+                    if not isinstance(raw_chars,list):
                         raise ValueError
+                    mapped=[]
+                    for ch in raw_chars:
+                        key=ch.strip().casefold() if isinstance(ch,str) else ''
+                        if key not in name_map:
+                            raise ValueError
+                        mapped.append(name_map[key])
+                    raw_chapter=row.get('chapter',cur_chapter)
+                    if isinstance(raw_chapter,int) and raw_chapter>=cur_chapter:
+                        cur_chapter=raw_chapter
+                    scene=Scene.model_validate({**row,'characters':mapped,'duration':duration,'chapter':cur_chapter,'transition':'cut','extend':False})
                     shots.append(scene.model_dump())
             except (TypeError,ValueError):
                 if attempt or ask:
                     raise StoryError(f'Model trả sai cấu trúc tại cảnh {start+1}. Chưa gửi yêu cầu tạo video.')
                 messages.append(dict(role='user',content=f'Return exactly {size} valid scene objects with nonempty action and allowed names.'))
                 continue
+            last_chapter=cur_chapter
             result.extend(shots)
             summary=str(response.get('continuity',''))[:2500]
             break

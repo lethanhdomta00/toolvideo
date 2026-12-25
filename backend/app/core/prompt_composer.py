@@ -2,7 +2,8 @@ from itertools import zip_longest
 
 def compose(project, scene, previous):
     style = project['style']
-    cast = [c for c in project['characters'] if c['name'] in scene['characters']]
+    wanted = {n.strip().casefold() for n in scene['characters'] if isinstance(n, str)}
+    cast = [c for c in project['characters'] if c['name'].strip().casefold() in wanted]
     refs = [path for group in zip_longest(*(c["refs"] for c in cast)) for path in group if path]
     lines = [f"{project['aspect']} • {scene['duration']}s", style['visual'], style['palette'], style['motion']]
     for c in cast:
@@ -18,8 +19,9 @@ def compose(project, scene, previous):
     if mode in ('local','file'):
         lines.append('Ambient sound only. No speech, narration, singing, subtitles or background music.')
     if mode=='muse':
-        language={'vi':'Vietnamese','vi-vn-x-south':'Southern Vietnamese',
-                  'vi-vn-x-central':'Central Vietnamese','en-us':'American English'}[voice['language']]
+        languages={'vi':'Vietnamese','vi-vn-x-south':'Southern Vietnamese',
+                   'vi-vn-x-central':'Central Vietnamese','en-us':'American English'}
+        language=languages.get(voice.get('language'), 'Vietnamese')
         lines.append(f"Spoken audio in {language}, consistent {voice['gender']} voice, tone {voice['tone']}. "
                      "Speak only the provided dialogue. No subtitles. If absent, use ambience only.")
     if scene['dialogue'] and mode in ('original','muse'):

@@ -153,13 +153,17 @@ class MuseDriver(BaseVideoDriver):
                 name=self.generate(page,prompt,refs,start,extend,chat=chat)
                 return self.downloaded(name)
             except Pause as exc:
-                if exc.status=='paused_action' and not page.is_closed() and muse_url(page.url):
+                if not getattr(exc, 'screenshot', None) and not page.is_closed() and muse_url(page.url):
                     name = uuid4().hex+'.png'
                     try:
                         page.screenshot(path=FRAMES/name,timeout=3000)
                         exc.screenshot = name
                     except Error:
                         pass
+                raise
+            except Error as exc:
+                if page.is_closed() or 'Target closed' in str(exc) or 'has been closed' in str(exc):
+                    raise Pause('Tab hoặc cửa sổ Muse đã bị đóng trong lúc xử lý. Kiểm tra lịch sử Muse trước khi chạy lại.', 'paused_action') from exc
                 raise
 
     def previews(self, page):
@@ -188,7 +192,11 @@ class MuseDriver(BaseVideoDriver):
         return False
 
     def menu_download(self,page,item):
-        item.hover(timeout=3000)
+        try:
+            item.hover(timeout=3000)
+            media = item.element_handle()
+        except Error:
+            return False
         container = item
         for _ in range(5):
             container = container.locator(self.sel['media_parent'])
@@ -199,9 +207,9 @@ class MuseDriver(BaseVideoDriver):
                 continue
             if not buttons.evaluate("""(button,media) => {
                 const a=button.getBoundingClientRect(), b=media.getBoundingClientRect()
-                return a.left >= b.right-45 && a.right <= b.right+160 &&
-                       a.top >= b.top && a.bottom <= b.bottom+45
-            }""",item.element_handle()):
+                return a.left >= b.left-20 && a.right <= b.right+180 &&
+                       a.top >= b.top-20 && a.bottom <= b.bottom+60
+            }""",media):
                 continue
             entry = page.locator(self.sel['download_item'])
             if entry.count():
@@ -260,6 +268,7 @@ class MuseDriver(BaseVideoDriver):
         before = set(sources())
         previews = set(self.previews(page)) if chat else set()
         opened = False
+        last_preview_try = 0.0
         download = loc('download_btn')
         existing = download.count()
         key = 'extend_btn' if extend and start and loc('extend_btn').count()==1 else 'submit_btn'
@@ -280,9 +289,11 @@ class MuseDriver(BaseVideoDriver):
             if not fresh and not chat and loc('progress_indicator').count():
                 continue
             name = uuid4().hex+'.mp4'
-            if download.count()==1 and (not existing or (not chat and len(fresh)==1)):
+            dl_count = download.count()
+            if (dl_count > existing) or (dl_count == 1 and not chat and len(fresh) == 1):
+                target = download.nth(dl_count - 1) if dl_count > 1 else download
                 with page.expect_download(timeout=30000) as event:
-                    download.click()
+                    target.click()
                 event.value.save_as(RAW/name)
                 return name
             if len(fresh)==1:
@@ -296,7 +307,8 @@ class MuseDriver(BaseVideoDriver):
                         (RAW/name).write_bytes(response.body())
                         return name
                     raise Pause('Link video không trả về MP4')
-            elif chat and not fresh and not opened and time.monotonic()-submitted >= 5:
+            elif chat and not fresh and not opened and time.monotonic()-submitted >= 5 and time.monotonic()-last_preview_try >= 10:
+                last_preview_try = time.monotonic()
                 opened = self.open_preview(page,previews)
                 if opened == 'download':
                     with page.expect_download(timeout=30000) as event:

@@ -122,3 +122,27 @@ class Driver(unittest.TestCase):
             result=driver.ask_story(page,[{'content':'My story'}])
         self.assertEqual(result['scenes'][0]['action'],'A')
         fields['chat_input'].press.assert_called_once_with('Enter')
+
+    def test_chat_multiple_downloads_and_closed_tab(self):
+        from backend.app.drivers.muse_web_driver import MuseDriver, Pause, Error
+        driver = MuseDriver()
+        page = MagicMock(url='https://muse.ai/')
+        fields = {key: MagicMock() for key in driver.sel}
+        for key, field in fields.items():
+            field.count.return_value = int(key in ('chat_marker', 'chat_input'))
+        page.locator.side_effect = lambda selector: next(fields[k] for k, v in driver.sel.items() if v == selector)
+        fields['download_btn'].count.side_effect = [1, 2]
+        fields['video_element'].evaluate_all.return_value = []
+        driver.generate(page, 'scene', [], None, False, chat=True)
+        fields['download_btn'].nth.assert_called_once_with(1)
+        fields['download_btn'].nth.return_value.click.assert_called_once()
+        # Closed tab error becomes Pause instead of raw Playwright crash
+        browser = MagicMock()
+        config = MagicMock()
+        page.is_closed.return_value = True
+        browser.return_value.__enter__.return_value = (MagicMock(pages=[page]), page, config)
+        driver.browser = browser
+        driver.generate = MagicMock(side_effect=Error('TargetClosedError: Target page, context or browser has been closed'))
+        with self.assertRaises(Pause) as ctx:
+            driver.generate_scene(1, 'scene', [], None, False)
+        self.assertEqual(ctx.exception.status, 'paused_action')
