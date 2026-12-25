@@ -1,0 +1,1 @@
+{"private":true,"dependencies":{"@ffprobe-installer/ffprobe":"^2.1.2","vue":"^3.5.0"},"devDependencies":{"jsdom":"^24.1.3"}}

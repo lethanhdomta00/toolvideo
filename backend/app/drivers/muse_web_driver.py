@@ -1,0 +1,306 @@
+import json
+import os
+import time
+from contextlib import contextmanager
+from pathlib import Path
+from urllib.parse import urlsplit
+from uuid import uuid4
+
+from playwright.sync_api import sync_playwright, Error
+from .base import BaseVideoDriver, Pause
+from ..config import PROFILES, ASSETS, FRAMES, RAW
+
+
+def muse_url(url):
+    parts = urlsplit(url)
+    return parts.scheme == 'https' and (parts.hostname == 'muse.ai' or (parts.hostname or '').endswith('.muse.ai'))
+
+
+class MuseDriver(BaseVideoDriver):
+    before_submit = None
+    after_download = None
+
+    def __init__(self):
+        self.sel = json.loads(Path(__file__).with_name('selectors.json').read_text())
+
+    @contextmanager
+    def browser(self, account):
+        profile = PROFILES / str(account)
+        config = profile / 'studio-url.txt'
+        url = config.read_text() if config.exists() else self.sel['url']
+        if not muse_url(url):
+            raise Pause('URL phải thuộc muse.ai')
+        with sync_playwright() as pw:
+            ctx = pw.chromium.launch_persistent_context(str(profile),channel=os.getenv('MUSE_CHANNEL','chrome'),
+                                                        headless=False,accept_downloads=True,slow_mo=120)
+            try:
+                page = ctx.pages[0] if ctx.pages else ctx.new_page()
+                page.set_default_timeout(12000)
+                page.goto(url,wait_until='domcontentloaded',timeout=60000)
+                yield ctx,page,config
+            finally:
+                ctx.close()
+
+    def check_session(self, page):
+        if not muse_url(page.url):
+            raise Pause('Cần đăng nhập lại Muse','need_login')
+        for key,msg,status in [
+            ('captcha_marker','Cần xác minh','paused_action'),
+            ('quota_marker','Hết hạn mức','paused_action'),
+            ('rate_marker','Giới hạn tần suất','cooldown'),
+            ('login_marker','Cần đăng nhập','need_login')]:
+            try:
+                found = page.locator(self.sel[key]).count()
+            except Error as exc:
+                if page.is_closed():
+                    raise Pause('Cửa sổ đã đóng', 'need_login') from exc
+                raise Pause(f'Không kiểm tra được {key} trên trang Muse. Kiểm tra selectors.json') from exc
+            if found:
+                raise Pause(msg,status)
+
+    def chat_visible(self, page):
+        return (page.locator(self.sel['chat_marker']).count() > 0
+                and page.locator(self.sel['chat_input']).count() == 1)
+
+    def open_for_manual_login(self, account, resume):
+        with self.browser(account) as (ctx,page,config):
+            while not resume.wait(.4):
+                if not ctx.pages:
+                    raise Pause('Cửa sổ đã đóng','need_login')
+                ctx.pages[-1].wait_for_timeout(100)
+            for _ in range(12):
+                for tab in reversed(ctx.pages):
+                    if not muse_url(tab.url):
+                        continue
+                    self.check_session(tab)
+                    video = (tab.locator(self.sel['prompt_input']).count()==1
+                             and tab.locator(self.sel['submit_btn']).count()==1)
+                    if video or self.chat_visible(tab):
+                        config.write_text(tab.url)
+                        config.with_name('studio-mode.txt').write_text('video' if video else 'chat')
+                        return 'ready' if video else 'chat_connected'
+                if not ctx.pages:
+                    raise Pause('Cửa sổ đã đóng','need_login')
+                ctx.pages[-1].wait_for_timeout(400)
+            raise Pause('Chưa thấy khung chat Muse hoặc trang tạo video. Mở tab Muse có ô Message và thử lại.')
+
+    def send_chat(self,page,editor):
+        send = page.locator(self.sel['chat_send'])
+        count = send.count()
+        if count>1:
+            raise Pause('Có nhiều nút gửi trong Muse Chat')
+        if self.before_submit:
+            self.before_submit()
+        if count==1:
+            send.click()
+        else:
+            editor.press('Enter')
+
+    def ask_story(self,page,messages):
+        token = uuid4().hex[:12]
+        for _ in range(30):
+            self.check_session(page)
+            if self.chat_visible(page):
+                break
+            page.wait_for_timeout(500)
+        else:
+            raise Pause('Chưa thấy ô Message trong Muse Chat')
+        editor = page.locator(self.sel['chat_input'])
+        if editor.evaluate("el => (el.value || el.innerText || '').trim().length"):
+            raise Pause('Ô Message đang có bản nháp. Hãy lưu bản nháp trước khi viết kịch bản.')
+        brief = '\n'.join(m['content'] for m in messages)
+        editor.fill(f"TEXT ONLY. Do not generate media or use other tools. {brief}\n"
+                    f"Return one JSON code block with an extra top-level field request_id equal to {token}.")
+        self.check_session(page)
+        self.send_chat(page,editor)
+        reply = page.locator(self.sel['story_reply']).filter(has_text=token)
+        for _ in range(120):
+            page.wait_for_timeout(1500)
+            self.check_session(page)
+            if reply.count()!=1:
+                continue
+            try:
+                data = json.loads(reply.inner_text().strip())
+            except json.JSONDecodeError:
+                continue
+            if isinstance(data,dict) and data.get('request_id')==token and 'scenes' in data:
+                return data
+        raise Pause('Chưa nhận được JSON kịch bản sau 3 phút. Kiểm tra phản hồi trong Muse Chat.')
+
+    def downloaded(self,name):
+        with (RAW/name).open('rb') as file:
+            if file.read(8)[4:]!=b'ftyp':
+                raise Pause('Tệp nhận được không phải MP4. Chọn lại đúng video trong lịch sử Muse.')
+        if self.after_download:
+            self.after_download(name)
+        return name
+
+    def receive_download(self, account):
+        """Receive a user-selected clip without submitting another prompt."""
+        with self.browser(account) as (ctx, page, config):
+            download = page.wait_for_event('download', timeout=300000)
+            if not muse_url(download.page.url) or not download.suggested_filename.lower().endswith('.mp4'):
+                raise Pause('Hãy chọn đúng tệp MP4 trên Muse.')
+            name = uuid4().hex+'.mp4'
+            download.save_as(RAW/name)
+            return self.downloaded(name)
+
+    def generate_scene(self, account, prompt, refs, start, extend):
+        with self.browser(account) as (_,page,config):
+            try:
+                mode = config.with_name('studio-mode.txt')
+                chat = mode.exists() and mode.read_text() == 'chat'
+                name=self.generate(page,prompt,refs,start,extend,chat=chat)
+                return self.downloaded(name)
+            except Pause as exc:
+                if exc.status=='paused_action' and not page.is_closed() and muse_url(page.url):
+                    name = uuid4().hex+'.png'
+                    try:
+                        page.screenshot(path=FRAMES/name,timeout=3000)
+                        exc.screenshot = name
+                    except Error:
+                        pass
+                raise
+
+    def previews(self, page):
+        return page.locator(self.sel['chat_preview']).evaluate_all("""items => items.map(el => {
+            const {width, height} = el.getBoundingClientRect()
+            if (width < 120 || height < 100) return null
+            return el.poster || el.currentSrc || el.src || getComputedStyle(el).backgroundImage
+        })""")
+
+    def open_preview(self, page, previous):
+        candidates = [(i,src) for i,src in enumerate(self.previews(page))
+                      if src and src != 'none' and src not in previous]
+        if len(candidates) != 1:
+            return False
+        index,src = candidates[0]
+        item = page.locator(self.sel['chat_preview']).nth(index)
+        if not item.evaluate("""(el,src) => (el.poster || el.currentSrc || el.src ||
+            getComputedStyle(el).backgroundImage) === src""",src):
+            return False
+        if self.menu_download(page,item):
+            return 'download'
+        if item.evaluate("""(el,selector) => getComputedStyle(el).cursor === 'pointer'
+                && !el.closest(selector)""",self.sel['other_controls']):
+            item.click(timeout=3000)
+            return True
+        return False
+
+    def menu_download(self,page,item):
+        item.hover(timeout=3000)
+        container = item
+        for _ in range(5):
+            container = container.locator(self.sel['media_parent'])
+            if container.locator(self.sel['video_element']).count() > 1:
+                break
+            buttons = container.locator(self.sel['more_btn'])
+            if buttons.count() != 1:
+                continue
+            if not buttons.evaluate("""(button,media) => {
+                const a=button.getBoundingClientRect(), b=media.getBoundingClientRect()
+                return a.left >= b.right-45 && a.right <= b.right+160 &&
+                       a.top >= b.top && a.bottom <= b.bottom+45
+            }""",item.element_handle()):
+                continue
+            entry = page.locator(self.sel['download_item'])
+            if entry.count():
+                return False
+            buttons.click(timeout=3000)
+            try:
+                entry.wait_for(state='visible',timeout=2000)
+            except Error:
+                page.keyboard.press('Escape')
+                return False
+            return True
+        return False
+
+    def save_blob(self, page, src, name):
+        if not src.startswith('blob:' + urlsplit(page.url).scheme + '://' + urlsplit(page.url).netloc + '/'):
+            raise Pause('Nguồn video khác trang Muse. Mở trình phát để tải clip.')
+        with page.expect_download(timeout=30000) as event:
+            page.evaluate("""src => {
+                const link = document.createElement('a')
+                link.href = src
+                link.download = 'clip.mp4'
+                link.click()
+            }""",src)
+        event.value.save_as(RAW/name)
+
+    def generate(self,page,prompt,refs,start,extend,chat=False):
+        def loc(key):
+            return page.locator(self.sel[key])
+        def sources():
+            return loc('video_element').evaluate_all('vs=>vs.map(v=>v.currentSrc||v.src).filter(Boolean)')
+        for _ in range(30):
+            self.check_session(page)
+            if (self.chat_visible(page) if chat else loc('prompt_input').count()==1):
+                break
+            page.wait_for_timeout(500)
+        else:
+            raise Pause('Không thấy ô prompt duy nhất')
+        images = [ASSETS/r for r in refs]
+        if start:
+            first = loc('start_frame')
+            if first.count()==1:
+                first.set_input_files(FRAMES/start)
+            else:
+                images.insert(0,FRAMES/start)
+        if images:
+            upload = loc('upload_ref_btn')
+            if upload.count()!=1:
+                raise Pause('Kiểm tra selector upload_ref_btn')
+            upload.set_input_files(images if upload.get_attribute('multiple') is not None else images[0])
+        if chat:
+            prompt = 'Generate one video clip following this brief. Return the finished MP4 as a downloadable video attachment.\n' + prompt
+        editor = loc('chat_input' if chat else 'prompt_input')
+        editor.fill(prompt)
+        page.wait_for_timeout(800)
+        self.check_session(page)
+        before = set(sources())
+        previews = set(self.previews(page)) if chat else set()
+        opened = False
+        download = loc('download_btn')
+        existing = download.count()
+        key = 'extend_btn' if extend and start and loc('extend_btn').count()==1 else 'submit_btn'
+        if chat:
+            self.send_chat(page,editor)
+        else:
+            if loc(key).count()!=1:
+                raise Pause('Không xác định được nút tạo video')
+            if self.before_submit:
+                self.before_submit()
+            loc(key).click()
+        submitted = time.monotonic()
+        deadline = submitted+900
+        while time.monotonic()<deadline:
+            page.wait_for_timeout(2000)
+            self.check_session(page)
+            fresh = set(sources())-before
+            if not fresh and not chat and loc('progress_indicator').count():
+                continue
+            name = uuid4().hex+'.mp4'
+            if download.count()==1 and (not existing or (not chat and len(fresh)==1)):
+                with page.expect_download(timeout=30000) as event:
+                    download.click()
+                event.value.save_as(RAW/name)
+                return name
+            if len(fresh)==1:
+                src = fresh.pop()
+                if src.startswith('blob:'):
+                    self.save_blob(page,src,name)
+                    return name
+                if src.startswith('https://'):
+                    response = page.request.get(src,timeout=120000)
+                    if response.ok and response.headers.get('content-type','').split(';')[0] in ('video/mp4','application/octet-stream'):
+                        (RAW/name).write_bytes(response.body())
+                        return name
+                    raise Pause('Link video không trả về MP4')
+            elif chat and not fresh and not opened and time.monotonic()-submitted >= 5:
+                opened = self.open_preview(page,previews)
+                if opened == 'download':
+                    with page.expect_download(timeout=30000) as event:
+                        loc('download_item').click()
+                    event.value.save_as(RAW/name)
+                    return name
+        raise Pause('Hết thời gian chờ, kiểm tra kết quả trên Muse')
