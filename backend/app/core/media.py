@@ -53,6 +53,34 @@ def probe(path):
     return seconds, b'Audio:' in info
 
 
+def aspect_warning(file, aspect):
+    size = SIZES.get(aspect)
+    path = RAW / file
+    if not size or not path.is_file():
+        return ''
+    width = height = 0
+    if PROBE:
+        result = subprocess.check_output([PROBE, '-v', 'error', '-select_streams', 'v:0',
+                                          '-show_entries', 'stream=width,height', '-of', 'json', path], timeout=15)
+        streams = json.loads(result).get('streams') or []
+        if streams:
+            width, height = int(streams[0].get('width') or 0), int(streams[0].get('height') or 0)
+    else:
+        cap = cv2.VideoCapture(str(path))
+        try:
+            width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
+            height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
+        finally:
+            cap.release()
+    if width <= 0 or height <= 0:
+        return ''
+    ew, eh = (int(v) for v in size.split(':'))
+    actual, expected = width / height, ew / eh
+    if abs(actual - expected) / expected > 0.12:
+        return f'Sai tỉ lệ khung {width}x{height} (mong đợi {aspect}).'
+    return ''
+
+
 def vision(paths, action):
     content = [dict(type='text', text=f'First three frames are start, middle and end. Remaining images are cast references. Rate visual continuity and identity 0-10 for {action}. JSON: consistency_score, reason.')]
     for path in paths:

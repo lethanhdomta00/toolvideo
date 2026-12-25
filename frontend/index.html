@@ -43,7 +43,12 @@
 <div class="row item" v-for="j in activeJobs" :key="j.id"><button class="link" @click="open(j.project_id)">Dự án #{{j.project_id}} · Cảnh {{j.pos||j.scene_id}}</button>
 <span>{{state.accounts.find(a=>a.id===j.account_id)?.label||'Trên máy'}}</span><em>{{labels[j.state]}}</em></div>
 </section></template>
-<h2>Nhật ký hoạt động</h2><section class="logs"><p v-for="e in state.events">{{time(e.created)}}　{{e.message}}</p></section>
+<div class="row library-tools"><h2>Nhật ký hoạt động</h2>
+<input v-model="eventQuery" type="search" aria-label="Lọc nhật ký" placeholder="Lọc nhật ký…" @keyup.enter="loadEvents(false)">
+<button @click="loadEvents(false)">Tìm</button><button v-if="extraEvents!==null" @click="eventQuery='';extraEvents=null;hasMoreEvents=true">40 mới nhất</button></div>
+<section class="logs"><p v-for="e in (extraEvents!==null?extraEvents:state.events)">{{time(e.created)}}　{{e.message}}</p>
+<p v-if="extraEvents!==null&&!extraEvents.length">Không có nhật ký phù hợp.</p>
+<button v-if="(extraEvents!==null?extraEvents.length:state.events.length)>=40&&hasMoreEvents" @click="loadEvents(true)">Xem thêm nhật ký</button></section>
 </template>
 <template v-if="tab===1||tab===2">
 <div class="row project-title"><div class="project-name"><input class="title" v-model="p.title" placeholder="Phim chưa đặt tên" aria-label="Tên dự án" maxlength="140" :disabled="locked||busy">
@@ -188,10 +193,11 @@
 <button class="primary end" v-if="!locked&&p.status!=='review'" @click="p.status==='done'||p.status==='error'?control('export'):reviewRun()">{{p.status==='paused'?'Tiếp tục':p.status==='draft'?'▶ Tạo video':'Xuất lại MP4'}}</button>
 <a v-if="p.final" :href="'/media/final/'+p.final" download>Tải MP4 ↓</a></div>
 <div class="row"><span>Chạy trên {{assigned?.label || (p.account_id?'tài khoản không khả dụng':'tài khoản rảnh')}}{{assigned?' · '+labels[assigned.status]:''}}</span>
-<template v-if="!locked"><select :value="p.account_id??''" @change="control('assign',null,$event.target.value)" aria-label="Đổi tài khoản"><option value="">Tự chọn tài khoản rảnh</option><option v-for="a in state.accounts" :value="a.id">{{a.label}}</option></select></template></div>
+<template v-if="!locked"><select :value="p.account_id??''" @change="control('assign',null,$event.target.value)" aria-label="Đổi tài khoản"><option value="">Tự chọn tài khoản rảnh</option><option v-for="a in state.accounts" :value="a.id">{{a.label}}</option></select>
+<label v-if="p.account_id"><input type="checkbox" :checked="Boolean(p.account_failover)" @change="control('assign',null,p.account_id,$event.target.checked)"> Dùng acc rảnh khác khi acc chính bận/lỗi</label></template></div>
 <progress :value="finished" :max="p.scenes.length" aria-label="Tiến độ cảnh"></progress>
 <p v-if="p.status==='exporting'">Đang ghép video và xử lý âm thanh…</p>
-<p v-if="p.status==='queued'&&(p.account_id?!['ready','busy'].includes(assigned?.status):!ready&&!state.accounts.some(a=>a.status==='busy'))">Đang chờ tài khoản. <button @click="selectTab(3)">Mở Tài khoản</button></p>
+<p v-if="p.status==='queued'&&((p.account_id&&!p.account_failover)?!['ready','busy'].includes(assigned?.status):!ready&&!state.accounts.some(a=>a.status==='busy'))">Đang chờ tài khoản. <button @click="selectTab(3)">Mở Tài khoản</button></p>
 <p class="error" v-if="p.error">{{p.error}}</p>
 <video v-if="p.final" controls :src="'/media/final/'+p.final"></video>
 <div class="row library-tools" id="review-list"><h2>Phân cảnh</h2>

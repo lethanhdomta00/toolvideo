@@ -86,7 +86,7 @@ def one(c, sql, *params):
 
 def project(c, pid):
     row = one(c, 'SELECT * FROM projects WHERE id=?', pid)
-    row.update(account_id=None,target_seconds=None,clip_seconds=5,voice=Voice().model_dump())
+    row.update(account_id=None,account_failover=False,target_seconds=None,clip_seconds=5,voice=Voice().model_dump())
     row.update(json.loads(row.pop('config')))
     row['characters'] = [json.loads(r[0]) for r in c.execute(
         'SELECT spec FROM characters WHERE project_id=?', (pid,))]

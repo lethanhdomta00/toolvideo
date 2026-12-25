@@ -6,7 +6,7 @@ from ..config import COOLDOWN, WORKERS, FRAMES
 from ..database import db, log, project
 from ..drivers.base import Pause
 from ..drivers.muse_web_driver import MuseDriver, muse_url
-from .media import inspect_clip, export
+from .media import inspect_clip, export, aspect_warning
 from .prompt_composer import compose
 
 
@@ -22,9 +22,9 @@ def claim(c):
     c.execute("UPDATE accounts SET status='ready', error=NULL WHERE status='cooldown' AND until<=unixepoch()")
     c.execute("UPDATE accounts SET used=0 WHERE used>0 AND date(last_used,'unixepoch','localtime')<>date('now','localtime')")
     ready = [r[0] for r in c.execute("SELECT id FROM accounts WHERE status='ready' ORDER BY last_used,id")]
-    for pid,assigned,done,blocked,running in c.execute('''
-            SELECT p.id,json_extract(p.config,'$.account_id'),min(s.status='done'),
-                   max(s.status IN ('review_needed','awaiting_clip')),max(s.status='running')
+    for pid,assigned,failover,done,blocked,running in c.execute('''
+            SELECT p.id,json_extract(p.config,'$.account_id'),coalesce(json_extract(p.config,'$.account_failover'),0),
+                   min(s.status='done'),max(s.status IN ('review_needed','awaiting_clip')),max(s.status='running')
             FROM projects p JOIN scenes s ON p.id=s.project_id
             WHERE p.status='queued' GROUP BY p.id ORDER BY p.id'''):
         if done:
@@ -34,9 +34,14 @@ def claim(c):
             if not running:
                 c.execute("UPDATE projects SET status='review' WHERE id=?", (pid,))
             continue
-        if not ready or (assigned and assigned not in ready):
+        if not ready:
             continue
-        aid=assigned or ready[0]
+        if assigned and assigned not in ready:
+            if not failover:
+                continue
+            aid=ready[0]
+        else:
+            aid=assigned or ready[0]
         p = project(c,pid)
         previous = None
         for s in p['scenes']:
@@ -150,6 +155,9 @@ def execute(p,s,prev,aid,job,driver=MuseDriver,*,recover=False,recheck=False):
             downloaded(video)
         try:
             frame,score,note,passed = inspect_clip(video,s,refs)
+            ratio_note = aspect_warning(video, p.get('aspect')) if video else ''
+            if ratio_note:
+                note = ' · '.join(filter(None, [note, ratio_note]))
         except Exception as exc:
             status='review_needed'
             note=f'Chưa kiểm tra được MP4 ({type(exc).__name__}). Kiểm tra lại clip hoặc nhận lại MP4.'

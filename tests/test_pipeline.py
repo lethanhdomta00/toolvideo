@@ -656,3 +656,60 @@ class Reliability(unittest.TestCase):
         self.assertFalse(old_orphan.exists())
         self.assertTrue(fresh_orphan.exists())
         self.assertTrue(kept_raw.exists())
+
+    def test_aspect_warning_events_and_failover(self):
+        from backend.app.core.media import aspect_warning
+        # sample.mp4 is 320x180 (16:9)
+        self.assertEqual(aspect_warning('sample.mp4', '16:9'), '')
+        warn = aspect_warning('sample.mp4', '9:16')
+        self.assertIn('320x180', warn)
+        self.assertIn('9:16', warn)
+        self.assertEqual(aspect_warning('missing.mp4', '9:16'), '')
+
+        # /api/events filter & paging
+        with db(True) as c:
+            c.executemany('INSERT INTO event_logs(message) VALUES(?)', [
+                (f'ev-tag-{i}',) for i in range(45)
+            ])
+        first_page = self.client.get('/api/events?limit=20&offset=0&q=ev-tag-').json()
+        second_page = self.client.get('/api/events?limit=20&offset=20&q=ev-tag-').json()
+        self.assertEqual(len(first_page), 20)
+        self.assertEqual(len(second_page), 20)
+        self.assertFalse({e['id'] for e in first_page} & {e['id'] for e in second_page})
+
+        # account_failover opt-in only
+        with db(True) as c:
+            c.execute("UPDATE projects SET status='paused' WHERE status='queued'")
+            c.execute("UPDATE accounts SET status='paused_action'")
+            a1 = c.execute("INSERT INTO accounts(label,status) VALUES('fo-1','paused_action')").lastrowid
+            a2 = c.execute("INSERT INTO accounts(label,status) VALUES('fo-2','ready')").lastrowid
+        res = self.client.post('/api/projects', json={'title': 'FailoverTest', 'account_id': a1, 'aspect': '9:16',
+                                                      'scenes': [dict(action='clip', duration=2)]})
+        self.assertEqual(res.status_code, 200, res.text)
+        p = res.json()
+        self.assertFalse(p['account_failover'])
+        with db(True) as c:
+            c.execute("UPDATE projects SET status='queued' WHERE id=?", (p['id'],))
+            self.assertIsNone(claim(c))
+            c.execute("UPDATE projects SET status='draft' WHERE id=?", (p['id'],))
+        updated = self.client.post(f"/api/projects/{p['id']}/assign",
+                                   json={'account_id': a1, 'account_failover': True})
+        self.assertEqual(updated.status_code, 200, updated.text)
+        self.assertTrue(updated.json()['account_failover'])
+        self.assertEqual(self.client.post(f"/api/projects/{p['id']}/assign",
+                                          json={'account_id': a1, 'account_failover': 'yes'}).status_code, 400)
+        with db(True) as c:
+            c.execute("UPDATE projects SET status='queued' WHERE id=?", (p['id'],))
+            work = claim(c)
+        self.assertIsNotNone(work)
+        self.assertEqual(work[3], a2)
+
+        class FakeDriver:
+            def generate_scene(self, *args):
+                return 'sample.mp4'
+
+        with patch('backend.app.core.scheduler.inspect_clip', return_value=('frame.png', None, '', True)):
+            execute(*work, driver=FakeDriver)
+        with db() as c:
+            note = c.execute('SELECT note FROM scenes WHERE id=?', (work[1]['id'],)).fetchone()[0]
+        self.assertIn('Sai tỉ lệ khung 320x180', note)

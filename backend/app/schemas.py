@@ -69,6 +69,7 @@ class Plan(Timing):
 
 class Project(Timing):
     account_id: int | None=Field(None,gt=0)
+    account_failover: bool=False
     title: str=Field(min_length=1,max_length=140)
     premise: str=''
     style: Style=Style()

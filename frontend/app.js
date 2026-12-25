@@ -3,7 +3,7 @@ const draftKey='studio.edit.v1'
 const needsReview=s=>['review_needed','awaiting_clip'].includes(s.status)
 const matchText=(value,query)=>String(value||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/đ/g,'d').includes(query.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/đ/g,'d').trim())
 const blank = () => ({
-  title:'', premise:'', account_id:null, target_seconds:180, clip_seconds:5, aspect:'16:9', bgm:'', characters:[], scenes:[],
+  title:'', premise:'', account_id:null, account_failover:false, target_seconds:180, clip_seconds:5, aspect:'16:9', bgm:'', characters:[], scenes:[],
   voice:{mode:'original',language:'vi',gender:'female',tone:'ấm áp',speed:165,bed:20,file:''},
   style:{preset:'Điện ảnh',visual:'Cinematic film photography, 35mm anamorphic lens',palette:'Teal shadows, warm tungsten lights',motion:'Slow dolly, natural expressions',forbidden:'No face morphing, wardrobe changes, harsh jump cuts or watermarks'}
 })
@@ -33,7 +33,7 @@ createApp({
  dirty:false,draftState:'',conflict:false,reviewPlan:null,notice:'',undoScene:null,
  projectQuery:'',projectFilter:'',sceneQuery:'',sceneFilter:'',reviewPage:1,
  guide:null,guideError:false,loadingGuide:false,
- tab:1,p:blank(),state:{accounts:[],projects:[],jobs:[],events:[]},probeResults:{},storageInfo:null,labels,
+ tab:1,p:blank(),state:{accounts:[],projects:[],jobs:[],events:[]},probeResults:{},storageInfo:null,eventQuery:'',extraEvents:null,hasMoreEvents:true,labels,
  presets:visualPresets,genres:Object.keys(stories),genre:'',subject:'',ideas:[],showIdeas:false,
  previewText:'Một buổi sáng, hành trình mới bắt đầu.',sampleUrl:'',storyAccount:null,writing:false,drag:null,expanded:0,account:'',error:'',busy:false,online:false,
  styleFields:{visual:'Hình ảnh & ống kính',palette:'Màu sắc & ánh sáng',motion:'Chuyển động',forbidden:'Điều cần tránh'},
@@ -353,11 +353,13 @@ createApp({
        this.sceneFile('receive',s)
      }
    },
-   control(action,s,account){
+   control(action,s,account,failover){
      let body={}
      if(action==='assign'){
+       const payload={account_id:account?Number(account):null}
+       if(typeof failover==='boolean')payload.account_failover=failover
        this.act(async()=>{
-         const result=await api('projects/'+this.p.id+'/assign',{account_id:account?Number(account):null})
+         const result=await api('projects/'+this.p.id+'/assign',payload)
          this.p=result
        })
        return
@@ -376,6 +378,22 @@ createApp({
      this.act(async()=>{
        this.p=await api('projects/'+this.p.id+'/'+action+'?sid='+(s?.id||0),body)
        this.resetEdits()
+     })
+   },
+   loadEvents(more){
+     const offset=more?(this.extraEvents!==null?this.extraEvents.length:this.state.events.length):0
+     const limit=more?60:100
+     const params=new URLSearchParams({limit:String(limit),offset:String(offset)})
+     if(this.eventQuery.trim())params.set('q',this.eventQuery.trim())
+     this.act(async()=>{
+       const rows=await api('events?'+params.toString())
+       this.hasMoreEvents=rows.length===limit
+       if(more){
+         const base=this.extraEvents!==null?this.extraEvents:this.state.events
+         this.extraEvents=[...base,...rows]
+       }else{
+         this.extraEvents=rows
+       }
      })
    },
    cleanupStorage(dryRun){

@@ -131,7 +131,9 @@ async def upload(request:Request,ext:str):
 @app.get('/api/state')
 def state():
     with db() as c:
-        return dict(projects=[dict(r) for r in c.execute("""SELECT p.id,p.title,p.status,p.final,p.error,json_extract(p.config,'$.account_id') account_id,
+        return dict(projects=[dict(r) for r in c.execute("""SELECT p.id,p.title,p.status,p.final,p.error,
+                     json_extract(p.config,'$.account_id') account_id,
+                     coalesce(json_extract(p.config,'$.account_failover'),0) account_failover,
                      count(s.id) total,sum(s.status='done') done FROM projects p JOIN scenes s
                      ON p.id=s.project_id GROUP BY p.id ORDER BY p.id DESC LIMIT 100""")],
                     accounts=[dict(r) for r in c.execute('SELECT * FROM accounts ORDER BY id')],
@@ -141,6 +143,20 @@ def state():
                          WHERE j.finished IS NULL OR j.id IN (SELECT id FROM jobs ORDER BY id DESC LIMIT 30)
                          ORDER BY j.id DESC''')],
                     planner=bool(os.getenv('STUDIO_PLANNER')),vision=bool(os.getenv('STUDIO_VISION')))
+
+
+@app.get('/api/events')
+def events(limit:int=100, offset:int=0, q:str=''):
+    limit = max(1, min(200, limit))
+    offset = max(0, offset)
+    query = q.strip()
+    with db() as c:
+        if query:
+            rows = c.execute('SELECT * FROM event_logs WHERE message LIKE ? ORDER BY id DESC LIMIT ? OFFSET ?',
+                             (f'%{query}%', limit, offset))
+        else:
+            rows = c.execute('SELECT * FROM event_logs ORDER BY id DESC LIMIT ? OFFSET ?', (limit, offset))
+        return [dict(r) for r in rows]
 
 
 @app.post('/api/voice/preview')
@@ -305,8 +321,15 @@ def control(pid:int,action:str,sid:int=0,body:dict|None=None):
                 if type(aid)!=int:
                     raise ValueError('Tài khoản không hợp lệ')
                 one(c,'SELECT id FROM accounts WHERE id=?',aid)
-            c.execute("UPDATE projects SET config=json_set(config,'$.account_id',?) WHERE id=?",(aid,pid))
-            log(c,f'#{pid} · Chọn tài khoản {aid or "tự động"}')
+            config=json.loads(one(c,'SELECT config FROM projects WHERE id=?',pid)['config'])
+            config['account_id']=aid
+            if body and 'account_failover' in body:
+                if not isinstance(body['account_failover'],bool):
+                    raise ValueError('Tùy chọn failover không hợp lệ')
+                config['account_failover']=body['account_failover']
+            c.execute('UPDATE projects SET config=? WHERE id=?',(json.dumps(config),pid))
+            fail_label=' (cho phép chuyển acc)' if config.get('account_failover') and aid else ''
+            log(c,f'#{pid} · Chọn tài khoản {aid or "tự động"}{fail_label}')
             return project(c,pid)
         if action=='audio':
             if not body or p['status'] not in ('done','error') or any(s['status']!='done' for s in p['scenes']):
