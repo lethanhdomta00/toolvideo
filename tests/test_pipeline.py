@@ -128,6 +128,35 @@ class Pipeline(unittest.TestCase):
         self.assertEqual([s['chapter'] for s in scenes],[1,2,2])
         self.assertEqual([s['characters'] for s in scenes],[['Milo'],['Milo'],['Milo']])
 
+    def test_thread_url_saved_and_used_on_recover(self):
+        self.post('accounts',dict(label='thread-acc'))
+        p=self.post('projects',dict(title='ThreadTest',scenes=[dict(action='walk',duration=2)]))
+        pid=p['id']
+        scene=p['scenes'][0]
+        with db(True) as c:
+            aid=c.execute("SELECT id FROM accounts WHERE label='thread-acc'").fetchone()[0]
+            c.execute("UPDATE scenes SET status='running' WHERE id=?",(scene['id'],))
+            job=c.execute("INSERT INTO jobs(project_id,scene_id,account_id,attempt,state) VALUES(?,?,?,1,'preparing')",(pid,scene['id'],aid)).lastrowid
+        url='https://muse.ai/thread/xyz-999'
+        received=[]
+        class ThreadDriver:
+            on_thread_url=None
+            def generate_scene(self,aid,prompt,refs,start,extend):
+                self.on_thread_url(url)
+                raise Pause('timeout','paused_action')
+            def receive_download(self,aid,thread_url=None):
+                received.append(thread_url)
+                shutil.copy(RAW/'sample.mp4',RAW/'recovered_thread.mp4')
+                return 'recovered_thread.mp4'
+        execute(p,scene,None,aid,job,driver=ThreadDriver)
+        saved=self.client.get(f'/api/projects/{pid}').json()['scenes'][0]
+        self.assertEqual(saved['thread_url'],url)
+        with db(True) as c:
+            c.execute("UPDATE scenes SET status='running' WHERE id=?",(saved['id'],))
+            job=c.execute("INSERT INTO jobs(project_id,scene_id,account_id,attempt,state) VALUES(?,?,?,2,'receiving')",(pid,saved['id'],aid)).lastrowid
+        execute(self.client.get(f'/api/projects/{pid}').json(),saved,None,aid,job,driver=ThreadDriver,recover=True)
+        self.assertEqual(received,[url])
+
     def test_receive_existing(self):
         from backend.app.drivers.muse_web_driver import MuseDriver
         from backend.app.database import project

@@ -19,15 +19,16 @@ def muse_url(url):
 class MuseDriver(BaseVideoDriver):
     before_submit = None
     after_download = None
+    on_thread_url = None
 
     def __init__(self):
         self.sel = json.loads(Path(__file__).with_name('selectors.json').read_text())
 
     @contextmanager
-    def browser(self, account):
+    def browser(self, account, target_url=None):
         profile = PROFILES / str(account)
         config = profile / 'studio-url.txt'
-        url = config.read_text() if config.exists() else self.sel['url']
+        url = target_url if target_url and muse_url(target_url) else (config.read_text() if config.exists() else self.sel['url'])
         if not muse_url(url):
             raise Pause('URL phải thuộc muse.ai')
         with sync_playwright() as pw:
@@ -135,9 +136,9 @@ class MuseDriver(BaseVideoDriver):
             self.after_download(name)
         return name
 
-    def receive_download(self, account):
+    def receive_download(self, account, thread_url=None):
         """Receive a user-selected clip without submitting another prompt."""
-        with self.browser(account) as (ctx, page, config):
+        with self.browser(account, target_url=thread_url) as (ctx, page, config):
             download = page.wait_for_event('download', timeout=300000)
             if not muse_url(download.page.url) or not download.suggested_filename.lower().endswith('.mp4'):
                 raise Pause('Hãy chọn đúng tệp MP4 trên Muse.')
@@ -235,6 +236,43 @@ class MuseDriver(BaseVideoDriver):
             }""",src)
         event.value.save_as(RAW/name)
 
+    def fill_editor(self, page, editor, text):
+        try:
+            editable = editor.evaluate(
+                "el => Boolean(el && el.isContentEditable && el.tagName !== 'TEXTAREA' && el.tagName !== 'INPUT')"
+            )
+        except Error:
+            editable = False
+        if editable is True:
+            editor.click()
+            page.keyboard.press('Control+a')
+            page.keyboard.press('Backspace')
+            page.keyboard.insert_text(text)
+            try:
+                filled = editor.evaluate("el => (el.innerText || el.textContent || '').trim().length")
+            except Error:
+                filled = 1
+            if not filled:
+                editor.fill(text)
+            return
+        editor.fill(text)
+
+    def resolve_upload(self, page, upload):
+        if upload.count() == 1:
+            return upload
+        image_only = page.locator('input[type=file][accept*=image]')
+        if image_only.count() == 1:
+            return image_only
+        raise Pause('Kiểm tra selector upload_ref_btn')
+
+    def capture_thread_url(self, page, start_url, saved_url):
+        url = page.url
+        if (self.on_thread_url and muse_url(url) and url != start_url and url != saved_url
+                and not url.rstrip('/').endswith('/thread/new')):
+            self.on_thread_url(url)
+            return url
+        return saved_url
+
     def generate(self,page,prompt,refs,start,extend,chat=False):
         def loc(key):
             return page.locator(self.sel[key])
@@ -255,16 +293,16 @@ class MuseDriver(BaseVideoDriver):
             else:
                 images.insert(0,FRAMES/start)
         if images:
-            upload = loc('upload_ref_btn')
-            if upload.count()!=1:
-                raise Pause('Kiểm tra selector upload_ref_btn')
+            upload = self.resolve_upload(page, loc('upload_ref_btn'))
             upload.set_input_files(images if upload.get_attribute('multiple') is not None else images[0])
         if chat:
             prompt = 'Generate one video clip following this brief. Return the finished MP4 as a downloadable video attachment.\n' + prompt
         editor = loc('chat_input' if chat else 'prompt_input')
-        editor.fill(prompt)
+        self.fill_editor(page, editor, prompt)
         page.wait_for_timeout(800)
         self.check_session(page)
+        start_url = page.url
+        saved_url = None
         before = set(sources())
         previews = set(self.previews(page)) if chat else set()
         opened = False
@@ -283,36 +321,43 @@ class MuseDriver(BaseVideoDriver):
         submitted = time.monotonic()
         deadline = submitted+900
         while time.monotonic()<deadline:
-            page.wait_for_timeout(2000)
-            self.check_session(page)
-            fresh = set(sources())-before
-            if not fresh and not chat and loc('progress_indicator').count():
-                continue
-            name = uuid4().hex+'.mp4'
-            dl_count = download.count()
-            if (dl_count > existing) or (dl_count == 1 and not chat and len(fresh) == 1):
-                target = download.nth(dl_count - 1) if dl_count > 1 else download
-                with page.expect_download(timeout=30000) as event:
-                    target.click()
-                event.value.save_as(RAW/name)
-                return name
-            if len(fresh)==1:
-                src = fresh.pop()
-                if src.startswith('blob:'):
-                    self.save_blob(page,src,name)
-                    return name
-                if src.startswith('https://'):
-                    response = page.request.get(src,timeout=120000)
-                    if response.ok and response.headers.get('content-type','').split(';')[0] in ('video/mp4','application/octet-stream'):
-                        (RAW/name).write_bytes(response.body())
-                        return name
-                    raise Pause('Link video không trả về MP4')
-            elif chat and not fresh and not opened and time.monotonic()-submitted >= 5 and time.monotonic()-last_preview_try >= 10:
-                last_preview_try = time.monotonic()
-                opened = self.open_preview(page,previews)
-                if opened == 'download':
+            try:
+                page.wait_for_timeout(2000)
+                self.check_session(page)
+                if chat:
+                    saved_url = self.capture_thread_url(page, start_url, saved_url)
+                fresh = set(sources())-before
+                if not fresh and not chat and loc('progress_indicator').count():
+                    continue
+                name = uuid4().hex+'.mp4'
+                dl_count = download.count()
+                if (dl_count > existing) or (dl_count == 1 and not chat and len(fresh) == 1):
+                    target = download.nth(dl_count - 1) if dl_count > 1 else download
                     with page.expect_download(timeout=30000) as event:
-                        loc('download_item').click()
+                        target.click()
                     event.value.save_as(RAW/name)
                     return name
+                if len(fresh)==1:
+                    src = fresh.pop()
+                    if src.startswith('blob:'):
+                        self.save_blob(page,src,name)
+                        return name
+                    if src.startswith('https://'):
+                        response = page.request.get(src,timeout=120000)
+                        if response.ok and response.headers.get('content-type','').split(';')[0] in ('video/mp4','application/octet-stream'):
+                            (RAW/name).write_bytes(response.body())
+                            return name
+                        raise Pause('Link video không trả về MP4')
+                elif chat and not fresh and not opened and time.monotonic()-submitted >= 5 and time.monotonic()-last_preview_try >= 10:
+                    last_preview_try = time.monotonic()
+                    opened = self.open_preview(page,previews)
+                    if opened == 'download':
+                        with page.expect_download(timeout=30000) as event:
+                            loc('download_item').click()
+                        event.value.save_as(RAW/name)
+                        return name
+            except Error as exc:
+                if page.is_closed() or 'Target closed' in str(exc) or 'has been closed' in str(exc):
+                    raise
+                continue
         raise Pause('Hết thời gian chờ, kiểm tra kết quả trên Muse')

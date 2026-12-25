@@ -146,3 +146,38 @@ class Driver(unittest.TestCase):
         with self.assertRaises(Pause) as ctx:
             driver.generate_scene(1, 'scene', [], None, False)
         self.assertEqual(ctx.exception.status, 'paused_action')
+
+    def test_contenteditable_upload_and_thread_url(self):
+        from backend.app.drivers.muse_web_driver import MuseDriver
+        driver = MuseDriver()
+        page = MagicMock(url='https://muse.ai/thread/new')
+        # contenteditable uses keyboard insert_text
+        editor = MagicMock()
+        editor.evaluate.side_effect = [True, 10]
+        driver.fill_editor(page, editor, 'line1\nline2')
+        editor.click.assert_called_once()
+        page.keyboard.insert_text.assert_called_once_with('line1\nline2')
+        editor.fill.assert_not_called()
+        # multiple file inputs fall back to accept*=image
+        multi = MagicMock()
+        multi.count.return_value = 2
+        img_only = MagicMock()
+        img_only.count.return_value = 1
+        page.locator.return_value = img_only
+        self.assertIs(driver.resolve_upload(page, multi), img_only)
+        # capture_thread_url triggers callback once URL leaves /thread/new
+        captured = []
+        driver.on_thread_url = captured.append
+        self.assertIsNone(driver.capture_thread_url(page, 'https://muse.ai/thread/new', None))
+        page.url = 'https://muse.ai/thread/abc-123'
+        self.assertEqual(driver.capture_thread_url(page, 'https://muse.ai/thread/new', None), 'https://muse.ai/thread/abc-123')
+        self.assertEqual(driver.capture_thread_url(page, 'https://muse.ai/thread/new', 'https://muse.ai/thread/abc-123'), 'https://muse.ai/thread/abc-123')
+        self.assertEqual(captured, ['https://muse.ai/thread/abc-123'])
+        # receive_download forwards saved thread_url to browser()
+        browser = MagicMock()
+        page.wait_for_event.return_value = MagicMock(page=MagicMock(url='https://muse.ai/thread/abc-123'), suggested_filename='clip.mp4')
+        browser.return_value.__enter__.return_value = (MagicMock(), page, MagicMock())
+        driver.browser = browser
+        driver.downloaded = lambda name: name
+        driver.receive_download(1, 'https://muse.ai/thread/abc-123')
+        browser.assert_called_once_with(1, target_url='https://muse.ai/thread/abc-123')

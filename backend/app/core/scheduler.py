@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from ..config import COOLDOWN, WORKERS, FRAMES
 from ..database import db, log, project
 from ..drivers.base import Pause
-from ..drivers.muse_web_driver import MuseDriver
+from ..drivers.muse_web_driver import MuseDriver, muse_url
 from .media import inspect_clip, export
 from .prompt_composer import compose
 
@@ -89,6 +89,13 @@ def execute(p,s,prev,aid,job,driver=MuseDriver,*,recover=False,recheck=False):
         checkpoint(job,s['id'],'checking',name)
         saved=True
 
+    def record_thread(url):
+        if not url or not muse_url(url):
+            return
+        with db(True) as c:
+            c.execute('UPDATE scenes SET thread_url=? WHERE id=?', (url, s['id']))
+            log(c, f"#{p['id']} · Cảnh {s['pos']} · Thread Muse: {url}")
+
     try:
         if recheck:
             video=s['video']
@@ -96,8 +103,10 @@ def execute(p,s,prev,aid,job,driver=MuseDriver,*,recover=False,recheck=False):
             instance=driver()
             instance.before_submit=lambda: checkpoint(job,s['id'],'submitted')
             instance.after_download=downloaded
+            instance.on_thread_url=record_thread
             if recover:
-                video=instance.receive_download(aid)
+                saved_thread=s.get('thread_url')
+                video=instance.receive_download(aid, saved_thread) if saved_thread else instance.receive_download(aid)
                 account='paused_action'
                 error='Đã nhận clip. Mở Chrome để bật lại tài khoản khi cần tạo cảnh mới.'
             else:

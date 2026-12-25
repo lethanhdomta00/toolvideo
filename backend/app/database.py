@@ -37,7 +37,7 @@ def init():
           id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER REFERENCES projects,
           pos INTEGER, chapter INTEGER, spec TEXT, status TEXT DEFAULT 'pending',
           retries INTEGER DEFAULT 0, start_frame TEXT, frame TEXT, video TEXT,
-          score REAL, note TEXT, UNIQUE(project_id,pos));
+          score REAL, note TEXT, thread_url TEXT, UNIQUE(project_id,pos));
         CREATE TABLE IF NOT EXISTS accounts(
           id INTEGER PRIMARY KEY AUTOINCREMENT, label TEXT UNIQUE, status TEXT DEFAULT 'need_login',
           used INTEGER DEFAULT 0, until INTEGER DEFAULT 0, error TEXT, last_used INTEGER DEFAULT 0,
@@ -48,6 +48,9 @@ def init():
         CREATE TABLE IF NOT EXISTS event_logs(
           id INTEGER PRIMARY KEY, message TEXT, created INTEGER DEFAULT(unixepoch()));
         """)
+        cols = {r[1] for r in c.execute('PRAGMA table_info(scenes)')}
+        if 'thread_url' not in cols:
+            c.execute('ALTER TABLE scenes ADD COLUMN thread_url TEXT')
     with db(True) as c:
         # Only a job that never reached the submit button can be safely resent.
         for job in c.execute("SELECT id,state,account_id,scene_id FROM jobs WHERE finished IS NULL").fetchall():
