@@ -603,3 +603,56 @@ class Reliability(unittest.TestCase):
         with patch.dict(os.environ, {'MUSE_DURATION_TOLERANCE': '0.9'}):
             _, _, note, _ = inspect_clip('sample.mp4', {'duration': 5}, [])
             self.assertNotIn('Sai thời lượng', note)
+
+    def test_idle_check_and_cleanup(self):
+        import time
+        from backend.app.core.scheduler import has_scheduler_work
+        from backend.app.database import cleanup_orphans
+        # Clear queued projects from earlier tests in this class
+        with db(True) as c:
+            c.execute("UPDATE projects SET status='paused' WHERE status='queued'")
+            c.execute("UPDATE accounts SET status='paused_action', used=0, until=0")
+            self.assertFalse(has_scheduler_work(c))
+            c.execute("UPDATE accounts SET status='cooldown', until=unixepoch()-5 WHERE id=1")
+            self.assertTrue(has_scheduler_work(c))
+            c.execute("UPDATE accounts SET status='ready', until=0 WHERE id=1")
+            self.assertFalse(has_scheduler_work(c))
+
+        res = self.client.post('/api/projects', json={'title': 'CleanupTest', 'scenes': [
+            dict(action='ch1-a', duration=5, chapter=1),
+            dict(action='ch2-a', duration=5, chapter=2),
+        ]})
+        self.assertEqual(res.status_code, 200, res.text)
+        p = res.json()
+        s1, s2 = p['scenes']
+        with db(True) as c:
+            c.execute("UPDATE projects SET status='queued' WHERE id=?", (p['id'],))
+            self.assertTrue(has_scheduler_work(c))
+            c.execute("UPDATE scenes SET status='review_needed' WHERE id=?", (s1['id'],))
+            self.assertIsNone(claim(c))
+            self.assertEqual(c.execute('SELECT status FROM projects WHERE id=?', (p['id'],)).fetchone()[0], 'review')
+
+        # Storage cleanup dry-run, busy guard, and selective delete
+        kept_raw = RAW / 'kept_clip.mp4'
+        kept_raw.write_bytes(b'kept')
+        fresh_orphan = FRAMES / 'fresh_orphan.png'
+        fresh_orphan.write_bytes(b'fresh')
+        old_orphan = FRAMES / 'old_orphan.png'
+        old_orphan.write_bytes(b'x' * 128)
+        old_ts = time.time() - 7200
+        os.utime(old_orphan, (old_ts, old_ts))
+        os.utime(kept_raw, (old_ts, old_ts))
+        with db(True) as c:
+            c.execute('UPDATE scenes SET video=? WHERE id=?', ('kept_clip.mp4', s2['id']))
+            preview = cleanup_orphans(c, dry_run=True)
+            self.assertGreaterEqual(preview['by_kind']['frames'], 1)
+            self.assertTrue(old_orphan.exists())
+            c.execute("UPDATE projects SET status='queued' WHERE id=?", (p['id'],))
+        self.assertEqual(self.client.post('/api/storage/cleanup', json={'dry_run': False}).status_code, 400)
+        with db(True) as c:
+            c.execute("UPDATE projects SET status='review' WHERE id=?", (p['id'],))
+        resp = self.client.post('/api/storage/cleanup', json={'dry_run': False})
+        self.assertEqual(resp.status_code, 200, resp.text)
+        self.assertFalse(old_orphan.exists())
+        self.assertTrue(fresh_orphan.exists())
+        self.assertTrue(kept_raw.exists())

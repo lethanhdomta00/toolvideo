@@ -226,3 +226,56 @@ class Driver(unittest.TestCase):
         self.assertFalse(report['ok'])
         self.assertIn('chat_input', report['missing'])
         self.assertIn('Chưa đăng nhập Muse', report['warnings'])
+
+    def test_upload_warning_content_type_and_dom_error_limit(self):
+        from backend.app.drivers.muse_web_driver import MuseDriver
+        from backend.app.drivers.base import Pause
+        from backend.app.config import FRAMES, ASSETS, RAW
+        from playwright.sync_api import Error
+        from unittest.mock import patch
+        import time
+
+        driver = MuseDriver()
+        warnings = []
+        driver.on_warning = warnings.append
+        upload = MagicMock()
+        upload.count.return_value = 1
+        upload.get_attribute.return_value = None
+        start_input = MagicMock()
+        start_input.count.return_value = 0
+        progress = MagicMock()
+        progress.count.return_value = 0
+        download = MagicMock()
+        download.count.return_value = 0
+        prompt_input = MagicMock()
+        prompt_input.count.return_value = 1
+        submit_btn = MagicMock()
+        submit_btn.count.return_value = 1
+        video_el = MagicMock()
+        video_el.evaluate_all.side_effect = [[], ['https://cdn.muse.ai/v.mp4']]
+        fields = {
+            'prompt_input': prompt_input, 'start_frame': start_input,
+            'upload_ref_btn': upload, 'progress_indicator': progress,
+            'video_element': video_el, 'download_btn': download, 'submit_btn': submit_btn,
+        }
+        page = MagicMock(url='https://muse.ai/')
+        page.is_closed.return_value = False
+        page.locator.side_effect = lambda sel: fields.get(
+            next((k for k, v in driver.sel.items() if v == sel), ''), MagicMock(count=lambda: 0))
+        page.request.get.return_value = MagicMock(
+            ok=True, headers={'content-type': ' Video/MP4; charset=utf-8 '}, body=lambda: b'\x00\x00\x00\x18ftypmp42')
+        driver.check_session = lambda p: None
+        with patch.object(RAW.__class__, 'write_bytes', return_value=12):
+            name = driver.generate(page, 'test', ['r1.png'], 's1.png', False, chat=False)
+        self.assertTrue(name.endswith('.mp4'))
+        upload.set_input_files.assert_called_once_with(FRAMES / 's1.png')
+        self.assertTrue(any('bỏ qua 1 ảnh' in w for w in warnings))
+
+        # 5 consecutive non-closed DOM errors abort instead of spinning for 900s
+        video_el.evaluate_all.side_effect = [[]] + [Error('stale element')] * 6
+        page.wait_for_timeout.reset_mock()
+        with self.assertRaises(Pause) as ctx:
+            driver.generate(page, 'test', [], None, False, chat=False)
+        self.assertEqual(ctx.exception.status, 'paused_action')
+        self.assertIn('DOM liên tiếp', str(ctx.exception))
+        self.assertLessEqual(page.wait_for_timeout.call_count, 10)

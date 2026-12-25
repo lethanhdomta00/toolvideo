@@ -33,7 +33,7 @@ createApp({
  dirty:false,draftState:'',conflict:false,reviewPlan:null,notice:'',undoScene:null,
  projectQuery:'',projectFilter:'',sceneQuery:'',sceneFilter:'',reviewPage:1,
  guide:null,guideError:false,loadingGuide:false,
- tab:1,p:blank(),state:{accounts:[],projects:[],jobs:[],events:[]},probeResults:{},labels,
+ tab:1,p:blank(),state:{accounts:[],projects:[],jobs:[],events:[]},probeResults:{},storageInfo:null,labels,
  presets:visualPresets,genres:Object.keys(stories),genre:'',subject:'',ideas:[],showIdeas:false,
  previewText:'Một buổi sáng, hành trình mới bắt đầu.',sampleUrl:'',storyAccount:null,writing:false,drag:null,expanded:0,account:'',error:'',busy:false,online:false,
  styleFields:{visual:'Hình ảnh & ống kính',palette:'Màu sắc & ánh sáng',motion:'Chuyển động',forbidden:'Điều cần tránh'},
@@ -376,6 +376,14 @@ createApp({
      this.act(async()=>{
        this.p=await api('projects/'+this.p.id+'/'+action+'?sid='+(s?.id||0),body)
        this.resetEdits()
+     })
+   },
+   cleanupStorage(dryRun){
+     if(!dryRun&&!confirm('Xóa '+this.storageInfo.count+' file không còn được dùng và cũ hơn 1 giờ? Hành động này không thể hoàn tác.'))return
+     this.act(async()=>{
+       const res=await api('storage/cleanup',{dry_run:dryRun})
+       this.storageInfo=dryRun?res:null
+       if(!dryRun)this.flash('Đã dọn '+res.deleted+' file rác ('+(res.bytes/1048576).toFixed(1)+' MiB).')
      })
    },
    probeAccount(a){

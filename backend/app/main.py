@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .config import ROOT, DATA, ASSETS, FRAMES, FINAL, RAW
-from .database import db, one, project, save, log, init
+from .database import db, one, project, save, log, init, cleanup_orphans
 from .schemas import Plan, Project, Scene, Preview
 from .core.narration import speech
 from .core.media import probe
@@ -349,6 +349,13 @@ def control(pid:int,action:str,sid:int=0,body:dict|None=None):
         c.execute("UPDATE projects SET status='queued',final=NULL,error=NULL WHERE id=?",(pid,))
         log(c,f'#{pid} · {action}')
         return project(c,pid)
+
+
+@app.post('/api/storage/cleanup')
+def storage_cleanup(body:dict|None=None):
+    dry_run = True if not body else bool(body.get('dry_run', True))
+    with db(not dry_run) as c:
+        return cleanup_orphans(c, dry_run=dry_run)
 
 
 @app.post('/api/accounts')

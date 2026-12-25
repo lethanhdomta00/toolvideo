@@ -28,6 +28,9 @@
 <template v-if="tab===0">
 <h1>Tổng quan</h1>
 <p v-if="state.disk_free!=null" :class="{error:state.disk_free<2147483648}">Ổ lưu phim còn {{(state.disk_free/1073741824).toFixed(1)}} GiB. <span v-if="state.disk_free<2147483648">Nên giải phóng dung lượng trước khi xuất phim dài.</span></p>
+<div class="row"><button @click="cleanupStorage(true)">Kiểm tra file rác</button>
+<template v-if="storageInfo"><em :class="storageInfo.count?'pending':'done'">{{storageInfo.count?storageInfo.count+' file · '+(storageInfo.bytes/1048576).toFixed(1)+' MiB':'Không có file rác cũ hơn 1 giờ'}}</em>
+<button v-if="storageInfo.count" @click="cleanupStorage(false)">Xóa {{storageInfo.count}} file rác</button></template></div>
 <div class="grid stats"><section v-for="(n,key) in {'Tài khoản sẵn sàng':ready,'Đang tạo cảnh':activeJobs.length,'Video hoàn tất':state.projects.filter(r=>r.final).length}">{{key}}<h1>{{n}}</h1></section></div>
 <div class="row library-tools"><h2>Dự án</h2>
 <input v-model="projectQuery" type="search" aria-label="Tìm dự án" placeholder="Tìm theo tên phim…">

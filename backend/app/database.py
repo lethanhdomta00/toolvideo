@@ -2,6 +2,7 @@ from collections import defaultdict
 import hashlib
 import json
 import sqlite3
+import time
 from contextlib import contextmanager
 from .schemas import Voice
 from .core.prompt_composer import compose
@@ -163,3 +164,58 @@ def save(c, data, pid=None, *, preview=False):
     done=sum(s['status']=='done' for s in keep.values())
     log(c,f'Đã lưu dự án #{pid} · Giữ {done}/{len(scenes)} clip đã duyệt')
     return pid
+
+
+def cleanup_orphans(c, *, dry_run=True, min_age_seconds=3600):
+    if not dry_run:
+        busy = (
+            c.execute("SELECT 1 FROM projects WHERE status IN ('queued','exporting') LIMIT 1").fetchone()
+            or c.execute("SELECT 1 FROM scenes WHERE status='running' LIMIT 1").fetchone()
+            or c.execute("SELECT 1 FROM jobs WHERE finished IS NULL LIMIT 1").fetchone()
+        )
+        if busy:
+            raise ValueError('Dừng hàng đợi và chờ tác vụ đang chạy kết thúc trước khi dọn file.')
+    refs = {'raw': set(), 'frames': set(), 'final': set(), 'assets': set()}
+    for video, frame, start_frame in c.execute('SELECT video,frame,start_frame FROM scenes'):
+        if video:
+            refs['raw'].add(video)
+        if frame:
+            refs['frames'].add(frame)
+        if start_frame:
+            refs['frames'].add(start_frame)
+    for (screenshot,) in c.execute('SELECT screenshot FROM accounts WHERE screenshot IS NOT NULL'):
+        refs['frames'].add(screenshot)
+    for final, config in c.execute('SELECT final,config FROM projects'):
+        if final:
+            refs['final'].add(final)
+        data = json.loads(config or '{}')
+        if data.get('bgm'):
+            refs['assets'].add(data['bgm'])
+        voice_file = (data.get('voice') or {}).get('file')
+        if voice_file:
+            refs['assets'].add(voice_file)
+    for (spec,) in c.execute('SELECT spec FROM characters'):
+        for name in (json.loads(spec or '{}').get('refs') or []):
+            refs['assets'].add(name)
+    now = time.time()
+    by_kind = {'raw': 0, 'frames': 0, 'final': 0, 'assets': 0}
+    total_bytes = 0
+    deleted = 0
+    for kind, folder in (('raw', RAW), ('frames', FRAMES), ('final', FINAL), ('assets', ASSETS)):
+        if not folder.exists():
+            continue
+        for entry in folder.iterdir():
+            if entry.name in refs[kind] or entry.is_symlink() or not entry.is_file():
+                continue
+            stat = entry.stat()
+            if now - stat.st_mtime < min_age_seconds:
+                continue
+            by_kind[kind] += 1
+            total_bytes += stat.st_size
+            if not dry_run:
+                entry.unlink(missing_ok=True)
+                deleted += 1
+    total_count = sum(by_kind.values())
+    if not dry_run and deleted:
+        log(c, f'Đã dọn {deleted} file rác ({total_bytes / 1048576:.1f} MiB)')
+    return dict(dry_run=dry_run, count=total_count, bytes=total_bytes, by_kind=by_kind, deleted=deleted)

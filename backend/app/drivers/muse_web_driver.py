@@ -20,6 +20,7 @@ class MuseDriver(BaseVideoDriver):
     before_submit = None
     after_download = None
     on_thread_url = None
+    on_warning = None
 
     def __init__(self):
         self.sel = json.loads(Path(__file__).with_name('selectors.json').read_text())
@@ -361,12 +362,26 @@ class MuseDriver(BaseVideoDriver):
                 images.insert(0,FRAMES/start)
         if images:
             upload = self.resolve_upload(page, loc('upload_ref_btn'))
-            upload.set_input_files(images if upload.get_attribute('multiple') is not None else images[0])
+            if upload.get_attribute('multiple') is not None:
+                upload.set_input_files(images)
+            else:
+                upload.set_input_files(images[0])
+                if len(images) > 1 and self.on_warning:
+                    self.on_warning(f'Ô upload không hỗ trợ nhiều ảnh; đã gửi {images[0].name} và bỏ qua {len(images)-1} ảnh còn lại.')
         if chat:
             prompt = 'Generate one video clip following this brief. Return the finished MP4 as a downloadable video attachment.\n' + prompt
         editor = loc('chat_input' if chat else 'prompt_input')
         self.fill_editor(page, editor, prompt)
-        page.wait_for_timeout(800)
+        page.wait_for_timeout(1500 if images else 800)
+        if images:
+            for _ in range(5):
+                try:
+                    busy = loc('progress_indicator').count()
+                except Error:
+                    break
+                if not isinstance(busy, int) or busy == 0:
+                    break
+                page.wait_for_timeout(1000)
         self.check_session(page)
         start_url = page.url
         saved_url = None
@@ -374,6 +389,7 @@ class MuseDriver(BaseVideoDriver):
         previews = set(self.previews(page)) if chat else set()
         opened = False
         last_preview_try = 0.0
+        dom_errors = 0
         download = loc('download_btn')
         existing = download.count()
         key = 'extend_btn' if extend and start and loc('extend_btn').count()==1 else 'submit_btn'
@@ -395,6 +411,7 @@ class MuseDriver(BaseVideoDriver):
                     saved_url = self.capture_thread_url(page, start_url, saved_url)
                 fresh = set(sources())-before
                 if not fresh and not chat and loc('progress_indicator').count():
+                    dom_errors = 0
                     continue
                 name = uuid4().hex+'.mp4'
                 dl_count = download.count()
@@ -411,7 +428,8 @@ class MuseDriver(BaseVideoDriver):
                         return name
                     if src.startswith('https://'):
                         response = page.request.get(src,timeout=120000)
-                        if response.ok and response.headers.get('content-type','').split(';')[0] in ('video/mp4','application/octet-stream'):
+                        content_type = response.headers.get('content-type','').split(';',1)[0].strip().lower()
+                        if response.ok and content_type in ('video/mp4','application/octet-stream'):
                             (RAW/name).write_bytes(response.body())
                             return name
                         raise Pause('Link video không trả về MP4')
@@ -423,8 +441,12 @@ class MuseDriver(BaseVideoDriver):
                             loc('download_item').click()
                         event.value.save_as(RAW/name)
                         return name
+                dom_errors = 0
             except Error as exc:
                 if page.is_closed() or 'Target closed' in str(exc) or 'has been closed' in str(exc):
                     raise
+                dom_errors += 1
+                if dom_errors >= 5:
+                    raise Pause('Trang Muse lỗi DOM liên tiếp. Kiểm tra selector và lịch sử Muse.', 'paused_action') from exc
                 continue
         raise Pause('Hết thời gian chờ, kiểm tra kết quả trên Muse')

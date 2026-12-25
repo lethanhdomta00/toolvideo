@@ -10,6 +10,14 @@ from .media import inspect_clip, export
 from .prompt_composer import compose
 
 
+def has_scheduler_work(c):
+    return bool(
+        c.execute("SELECT 1 FROM projects WHERE status='queued' LIMIT 1").fetchone()
+        or c.execute("SELECT 1 FROM accounts WHERE status='cooldown' AND until<=unixepoch() LIMIT 1").fetchone()
+        or c.execute("SELECT 1 FROM accounts WHERE used>0 AND date(last_used,'unixepoch','localtime')<>date('now','localtime') LIMIT 1").fetchone()
+    )
+
+
 def claim(c):
     c.execute("UPDATE accounts SET status='ready', error=NULL WHERE status='cooldown' AND until<=unixepoch()")
     c.execute("UPDATE accounts SET used=0 WHERE used>0 AND date(last_used,'unixepoch','localtime')<>date('now','localtime')")
@@ -102,6 +110,12 @@ def execute(p,s,prev,aid,job,driver=MuseDriver,*,recover=False,recheck=False):
             c.execute('UPDATE scenes SET thread_url=? WHERE id=?', (url, s['id']))
             log(c, f"#{p['id']} · Cảnh {s['pos']} · Thread Muse: {url}")
 
+    def record_warning(msg):
+        if not msg:
+            return
+        with db(True) as c:
+            log(c, f"#{p['id']} · Cảnh {s['pos']} · {msg}")
+
     try:
         if recheck:
             video=s['video']
@@ -110,6 +124,7 @@ def execute(p,s,prev,aid,job,driver=MuseDriver,*,recover=False,recheck=False):
             instance.before_submit=lambda: checkpoint(job,s['id'],'submitted')
             instance.after_download=downloaded
             instance.on_thread_url=record_thread
+            instance.on_warning=record_warning
             if recover:
                 saved_thread=s.get('thread_url')
                 video=instance.receive_download(aid, saved_thread) if saved_thread else instance.receive_download(aid)
@@ -185,6 +200,9 @@ def schedule(stop: threading.Event):
                     if task.exception():
                         logging.error('Không lưu được trạng thái worker: %s',type(task.exception()).__name__)
             try:
+                with db() as c:
+                    if not has_scheduler_work(c):
+                        continue
                 while len(active)<WORKERS:
                     with db(True) as c:
                         work = claim(c)
