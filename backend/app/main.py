@@ -339,7 +339,7 @@ def control(pid:int,action:str,sid:int=0,body:dict|None=None):
                     spec['action']=body['action']
                 c.execute('UPDATE scenes SET spec=? WHERE id=?',(Scene.model_validate(spec).model_dump_json(),sid))
                 c.execute("""UPDATE scenes SET status='pending',video=NULL,frame=NULL,start_frame=NULL,
-                          retries=0,note=NULL,score=NULL WHERE project_id=? AND chapter=? AND pos>=?""",
+                          thread_url=NULL,retries=0,note=NULL,score=NULL WHERE project_id=? AND chapter=? AND pos>=?""",
                           (pid,s['chapter'],s['pos']))
         elif action=='export':
             if any(s['status']!='done' for s in p['scenes']):
@@ -382,6 +382,30 @@ def login(aid,event):
         c.execute('UPDATE accounts SET status=?,error=?,screenshot=NULL,until=unixepoch()+300 WHERE id=?',(status,msg,aid))
         log(c,f'Tài khoản {aid} · {msg or status}')
         manual.pop(aid,None)
+
+
+@app.post('/api/accounts/{aid}/probe')
+def probe_account(aid:int):
+    with db(True) as c:
+        row=one(c,'SELECT status FROM accounts WHERE id=?',aid)
+        if row['status'] in ('busy','manual','planning'):
+            raise ValueError('Tài khoản đang bận')
+        prev=row['status']
+        if not c.execute("UPDATE accounts SET status='manual' WHERE id=? AND status=?",(aid,prev)).rowcount:
+            raise ValueError('Tài khoản đang bận')
+    try:
+        result=MuseDriver().probe_selectors(aid)
+    except Pause as exc:
+        raise ValueError(str(exc)) from exc
+    except Exception as exc:
+        raise ValueError(f'Không kiểm tra được selector ({type(exc).__name__}).') from exc
+    finally:
+        with db(True) as c:
+            c.execute("UPDATE accounts SET status=? WHERE id=? AND status='manual'",(prev,aid))
+    with db(True) as c:
+        summary='OK' if result['ok'] else f"thiếu {len(result['missing'])}, cảnh báo {len(result['warnings'])}"
+        log(c,f"Tài khoản {aid} · Kiểm tra selector ({result['mode']}): {summary}")
+    return result
 
 
 @app.post('/api/accounts/{aid}/{action}')

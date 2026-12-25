@@ -63,6 +63,73 @@ class MuseDriver(BaseVideoDriver):
         return (page.locator(self.sel['chat_marker']).count() > 0
                 and page.locator(self.sel['chat_input']).count() == 1)
 
+    def probe_selectors(self, account):
+        with self.browser(account) as (_, page, config):
+            url = page.url
+            mode_file = config.with_name('studio-mode.txt')
+            mode = mode_file.read_text().strip() if mode_file.exists() else ''
+            warnings = []
+            matched = {}
+            missing = []
+            optional_missing = []
+            if not muse_url(url):
+                warnings.append('Trang hiện tại không phải muse.ai (có thể đã chuyển hướng đăng nhập).')
+                return dict(ok=False, url=url, mode=mode or 'unknown', matched=matched, missing=missing,
+                            optional_missing=optional_missing, warnings=warnings)
+            try:
+                page.wait_for_timeout(800)
+            except Error:
+                pass
+            counts = {}
+            def count(key):
+                if key in counts:
+                    return counts[key]
+                try:
+                    found = page.locator(self.sel[key]).count()
+                except Error as exc:
+                    warnings.append(f'Selector {key} lỗi ({type(exc).__name__}).')
+                    found = None
+                counts[key] = found
+                return found
+            if not mode:
+                if (count('chat_marker') or 0) > 0:
+                    mode = 'chat'
+                elif (count('prompt_input') or 0) > 0:
+                    mode = 'video'
+                else:
+                    mode = 'unknown'
+            for key, label in [
+                ('captcha_marker', 'Phát hiện xác minh CAPTCHA'),
+                ('quota_marker', 'Phát hiện cảnh báo hết hạn mức'),
+                ('rate_marker', 'Phát hiện giới hạn tần suất'),
+                ('login_marker', 'Chưa đăng nhập Muse'),
+            ]:
+                if count(key):
+                    warnings.append(label)
+            if mode == 'chat':
+                required = ('chat_marker', 'chat_input', 'upload_ref_btn')
+                optional = ('chat_send', 'chat_preview', 'more_btn', 'download_item', 'video_element', 'download_btn')
+            elif mode == 'video':
+                required = ('prompt_input', 'submit_btn', 'upload_ref_btn')
+                optional = ('start_frame', 'extend_btn', 'progress_indicator', 'video_element', 'download_btn')
+            else:
+                required = ('chat_marker', 'chat_input', 'prompt_input', 'submit_btn')
+                optional = ('upload_ref_btn', 'chat_send', 'video_element', 'download_btn')
+            for key in required:
+                found = count(key)
+                if found and found > 0:
+                    matched[key] = found
+                else:
+                    missing.append(key)
+            for key in optional:
+                found = count(key)
+                if found and found > 0:
+                    matched[key] = found
+                else:
+                    optional_missing.append(key)
+            return dict(ok=not missing and not warnings, url=url, mode=mode, matched=matched,
+                        missing=missing, optional_missing=optional_missing, warnings=warnings)
+
     def open_for_manual_login(self, account, resume):
         with self.browser(account) as (ctx,page,config):
             while not resume.wait(.4):

@@ -526,3 +526,80 @@ class Reliability(unittest.TestCase):
             self.assertEqual(self.client.post(url+suffix,json=self.data).status_code,409)
         self.assertEqual(self.client.post('/api/projects/1/run',json={'revision':first['revision']}).status_code,409)
         self.assertEqual(self.client.get('/api/projects/1').json(),updated)
+
+    def test_retry_clears_thread_probe_and_duration_only(self):
+        from backend.app.core.scheduler import duration_only_issue
+        res = self.client.post('/api/projects', json={'title': 'RetryProbe', 'scenes': [
+            dict(action='one', duration=5, chapter=1),
+            dict(action='two', duration=5, chapter=1),
+            dict(action='three', duration=5, chapter=2),
+        ]})
+        self.assertEqual(res.status_code, 200, res.text)
+        p = res.json()
+        s1, s2, s3 = p['scenes']
+        with db(True) as c:
+            c.executemany('UPDATE scenes SET thread_url=? WHERE id=?', [
+                ('https://muse.ai/thread/old-1', s1['id']),
+                ('https://muse.ai/thread/old-2', s2['id']),
+                ('https://muse.ai/thread/keep-3', s3['id']),
+            ])
+        res = self.client.post(f"/api/projects/{p['id']}/retry?sid={s1['id']}", json={'action': 'one updated'})
+        self.assertEqual(res.status_code, 200, res.text)
+        retried = res.json()
+        self.assertIsNone(retried['scenes'][0]['thread_url'])
+        self.assertIsNone(retried['scenes'][1]['thread_url'])
+        self.assertEqual(retried['scenes'][2]['thread_url'], 'https://muse.ai/thread/keep-3')
+        with db(True) as c:
+            c.execute("UPDATE projects SET status='draft' WHERE id=?", (p['id'],))
+            aid = c.execute("INSERT INTO accounts(label,status) VALUES('probe-acc','paused_action')").lastrowid
+
+        sample_report = {'ok': True, 'url': 'https://muse.ai/thread/new', 'mode': 'chat',
+                         'matched': {'chat_input': 1}, 'missing': [], 'optional_missing': [], 'warnings': []}
+        with patch('backend.app.main.MuseDriver.probe_selectors', return_value=sample_report):
+            resp = self.client.post(f'/api/accounts/{aid}/probe', json={})
+            self.assertEqual(resp.status_code, 200, resp.text)
+            self.assertEqual(resp.json()['ok'], True)
+        with db() as c:
+            self.assertEqual(c.execute('SELECT status FROM accounts WHERE id=?', (aid,)).fetchone()[0], 'paused_action')
+
+        with patch('backend.app.main.MuseDriver.probe_selectors', side_effect=RuntimeError('boom')):
+            resp = self.client.post(f'/api/accounts/{aid}/probe', json={})
+            self.assertEqual(resp.status_code, 400)
+        with db() as c:
+            self.assertEqual(c.execute('SELECT status FROM accounts WHERE id=?', (aid,)).fetchone()[0], 'paused_action')
+            c.execute("UPDATE accounts SET status='busy' WHERE id=?", (aid,))
+        with patch('backend.app.main.MuseDriver.probe_selectors') as mock_probe:
+            self.assertEqual(self.client.post(f'/api/accounts/{aid}/probe', json={}).status_code, 400)
+            mock_probe.assert_not_called()
+        with db(True) as c:
+            c.execute("UPDATE accounts SET status='ready' WHERE id=?", (aid,))
+
+        self.assertTrue(duration_only_issue('Sai thời lượng 8.00s'))
+        self.assertTrue(duration_only_issue('Sai thời lượng 8.00s · Không có audio, sẽ chèn im lặng.'))
+        self.assertFalse(duration_only_issue('Sai thời lượng 8.00s · Cảnh đen hoặc đứng hình'))
+        self.assertFalse(duration_only_issue('drift'))
+
+        class FakeDriver:
+            def generate_scene(self, *args):
+                return 'sample.mp4'
+
+        with db(True) as c:
+            j1 = c.execute("INSERT INTO jobs(project_id,scene_id,account_id,attempt,state) VALUES(?,?,?,1,'preparing')",
+                           (p['id'], s1['id'], aid)).lastrowid
+            j2 = c.execute("INSERT INTO jobs(project_id,scene_id,account_id,attempt,state) VALUES(?,?,?,1,'preparing')",
+                           (p['id'], s2['id'], aid)).lastrowid
+        with patch('backend.app.core.scheduler.inspect_clip',
+                   return_value=('frame.png', None, 'Sai thời lượng 8.00s · Không có audio, sẽ chèn im lặng.', False)):
+            execute(p, s1, None, aid, j1, driver=FakeDriver)
+        with patch('backend.app.core.scheduler.inspect_clip',
+                   return_value=('frame.png', None, 'Sai thời lượng 8.00s · Cảnh đen hoặc đứng hình', False)):
+            execute(p, s2, None, aid, j2, driver=FakeDriver)
+        with db() as c:
+            r1 = c.execute('SELECT status,retries FROM scenes WHERE id=?', (s1['id'],)).fetchone()
+            r2 = c.execute('SELECT status,retries FROM scenes WHERE id=?', (s2['id'],)).fetchone()
+        self.assertEqual(tuple(r1), ('review_needed', 0))
+        self.assertEqual(tuple(r2), ('pending', 1))
+
+        with patch.dict(os.environ, {'MUSE_DURATION_TOLERANCE': '0.9'}):
+            _, _, note, _ = inspect_clip('sample.mp4', {'duration': 5}, [])
+            self.assertNotIn('Sai thời lượng', note)

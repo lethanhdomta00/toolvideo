@@ -33,7 +33,7 @@ createApp({
  dirty:false,draftState:'',conflict:false,reviewPlan:null,notice:'',undoScene:null,
  projectQuery:'',projectFilter:'',sceneQuery:'',sceneFilter:'',reviewPage:1,
  guide:null,guideError:false,loadingGuide:false,
- tab:1,p:blank(),state:{accounts:[],projects:[],jobs:[],events:[]},labels,
+ tab:1,p:blank(),state:{accounts:[],projects:[],jobs:[],events:[]},probeResults:{},labels,
  presets:visualPresets,genres:Object.keys(stories),genre:'',subject:'',ideas:[],showIdeas:false,
  previewText:'Một buổi sáng, hành trình mới bắt đầu.',sampleUrl:'',storyAccount:null,writing:false,drag:null,expanded:0,account:'',error:'',busy:false,online:false,
  styleFields:{visual:'Hình ảnh & ống kính',palette:'Màu sắc & ánh sáng',motion:'Chuyển động',forbidden:'Điều cần tránh'},
@@ -377,6 +377,17 @@ createApp({
        this.p=await api('projects/'+this.p.id+'/'+action+'?sid='+(s?.id||0),body)
        this.resetEdits()
      })
+   },
+   probeAccount(a){
+     this.act(async()=>{
+       this.probeResults={...this.probeResults,[a.id]:await api('accounts/'+a.id+'/probe',{})}
+     })
+   },
+   safeMuseUrl(url){
+     try{
+       const u=new URL(url)
+       return u.protocol==='https:'&&(u.hostname==='muse.ai'||u.hostname.endsWith('.muse.ai'))?u.href:''
+     }catch{return ''}
    },
    accountAction(a,action){
      if(action==='enable_chat'){

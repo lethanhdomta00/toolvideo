@@ -164,9 +164,14 @@
 <section><form class="row" @submit.prevent="addAccount"><input v-model="account" placeholder="Tên gợi nhớ" required><button class="primary">＋ Thêm tài khoản</button></form></section>
 <section v-for="a in state.accounts"><div class="row"><h3>{{a.label}}</h3><em>{{labels[a.status]}}</em><span>{{a.used}} lượt hôm nay</span>
 <button class="end" v-if="a.status==='manual'" @click="accountAction(a,'resume')">Tiếp tục</button>
-<template v-else-if="!['busy','planning'].includes(a.status)"><button class="end" @click="accountAction(a,'login')">Mở Chrome</button><button @click="accountAction(a,'delete')">Gỡ</button></template></div>
+<template v-else-if="!['busy','planning'].includes(a.status)"><button class="end" @click="probeAccount(a)">Kiểm tra selector</button><button @click="accountAction(a,'login')">Mở Chrome</button><button @click="accountAction(a,'delete')">Gỡ</button></template></div>
 <div class="row" v-if="a.status==='chat_connected'"><p>Kiểm tra hàng đợi trước khi bật tạo video.</p><button @click="accountAction(a,'enable_chat')">Bật tạo video qua Chat</button></div>
-<p v-if="a.error">{{a.error}} <a v-if="a.screenshot" :href="'/media/frames/'+a.screenshot" target="_blank">Xem ảnh</a></p></section>
+<p v-if="a.error">{{a.error}} <a v-if="a.screenshot" :href="'/media/frames/'+a.screenshot" target="_blank">Xem ảnh</a></p>
+<div class="probe" v-if="probeResults[a.id]">
+<div class="row"><em :class="probeResults[a.id].ok?'done':'review_needed'">{{probeResults[a.id].ok?'Selector OK':'Cần kiểm tra'}} · {{probeResults[a.id].mode}}</em><a v-if="safeMuseUrl(probeResults[a.id].url)" :href="safeMuseUrl(probeResults[a.id].url)" target="_blank" rel="noopener noreferrer">Mở trang ↗</a></div>
+<p v-if="probeResults[a.id].warnings.length">{{probeResults[a.id].warnings.join(' · ')}}</p>
+<div class="row tags"><em class="done" v-for="(n,k) in probeResults[a.id].matched" :key="'m-'+k">{{k}}: {{n}}</em><em class="error" v-for="k in probeResults[a.id].missing" :key="'x-'+k">thiếu {{k}}</em><em class="pending" v-for="k in probeResults[a.id].optional_missing" :key="'o-'+k">tùy chọn {{k}}</em></div>
+</div></section>
 </template>
 <template v-if="tab===4">
 <h1>{{p.id?p.title:'Dựng & duyệt'}}</h1>
@@ -200,6 +205,7 @@
 <p>{{s.action}}</p>
 <label v-if="!locked&&['pending','review_needed','awaiting_clip'].includes(s.status)">Dùng MP4 có sẵn · tối đa 256 MiB<input type="file" accept=".mp4" @change="importClip($event,s)"></label>
 <p v-if="s.note">{{s.note}}</p>
+<p v-if="safeMuseUrl(s.thread_url)"><a :href="safeMuseUrl(s.thread_url)" target="_blank" rel="noopener noreferrer">Mở thread Muse ↗</a></p>
 <div class="row" v-if="s.video"><video controls preload="none" :src="'/media/raw/'+s.video"></video>
 <template v-for="c in p.characters"><img v-if="s.characters.includes(c.name)&&c.refs.length" :src="'/media/assets/'+c.refs[0]" :alt="c.name"></template>
 <a v-if="s.frame" :href="'/media/frames/'+s.frame" target="_blank">Frame cuối ↗</a></div>

@@ -62,6 +62,12 @@ def render(p):
         log(c,f"#{p['id']} · {error or 'Đã xuất MP4'}")
 
 
+def duration_only_issue(note):
+    parts = [part.strip() for part in (note or '').split(' · ')
+             if part.strip() and part.strip() != 'Không có audio, sẽ chèn im lặng.']
+    return bool(parts) and all(part.startswith('Sai thời lượng ') for part in parts)
+
+
 def checkpoint(job, sid, stage, video=None):
     with db(True) as c:
         if not c.execute('''UPDATE jobs SET state=? WHERE id=? AND scene_id=? AND finished IS NULL
@@ -135,7 +141,7 @@ def execute(p,s,prev,aid,job,driver=MuseDriver,*,recover=False,recheck=False):
         else:
             if passed:
                 status='done'
-            elif not recover and not recheck and retries<2:
+            elif not recover and not recheck and retries<2 and not duration_only_issue(note):
                 status='pending'
                 retries+=1
             else:

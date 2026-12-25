@@ -173,6 +173,8 @@ nav button{margin-bottom:3px}
 em.done,em.ready{color:#89d9af;border-color:#447e61}
 em.awaiting_clip,em.review_needed,em.review,em.error{color:#ffba8f;border-color:#b17a54;background:transparent}
 em.pending,em.draft,em.paused{color:#c0c3cb;border-color:#62656c}
+.probe{margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
+.probe .tags{gap:6px;flex-wrap:wrap;margin:6px 0 0}
 .alerts{position:sticky;top:12px;z-index:3}
 .alerts .error,.notice{padding:12px 16px;background:#202124;box-shadow:0 6px 22px #0005;border-radius:12px;margin-bottom:14px}
 .notice{border:1px solid #447e61;color:#baf2d2}

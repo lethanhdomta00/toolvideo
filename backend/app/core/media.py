@@ -78,7 +78,8 @@ def inspect_clip(file, scene, refs):
     if not math.isfinite(seconds) or seconds <= 0 or seconds > 120:
         raise ValueError('Thời lượng không hợp lệ')
     errors = []
-    if abs(seconds-target) > .15 * target:
+    tolerance = max(0.05, min(1.0, float(os.getenv('MUSE_DURATION_TOLERANCE', '0.15'))))
+    if abs(seconds-target) > tolerance * target:
         errors.append(f'Sai thời lượng {seconds:.2f}s')
     analysis = run('-i',path,'-an','-vf','scale=320:-2,blackdetect=d=0.5:pix_th=0.08,freezedetect=n=-50dB:d=1',
                    '-f','null','-').stderr

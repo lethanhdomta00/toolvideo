@@ -181,3 +181,48 @@ class Driver(unittest.TestCase):
         driver.downloaded = lambda name: name
         driver.receive_download(1, 'https://muse.ai/thread/abc-123')
         browser.assert_called_once_with(1, target_url='https://muse.ai/thread/abc-123')
+
+    def test_probe_selectors_chat_and_non_muse(self):
+        from backend.app.drivers.muse_web_driver import MuseDriver
+        from playwright.sync_api import Error
+        driver = MuseDriver()
+        # Non-muse redirect exits early without querying selectors
+        non_muse = MagicMock(url='https://accounts.google.com/signin')
+        cfg = MagicMock()
+        cfg.with_name.return_value.exists.return_value = False
+        browser = MagicMock()
+        browser.return_value.__enter__.return_value = (MagicMock(), non_muse, cfg)
+        driver.browser = browser
+        report = driver.probe_selectors(1)
+        self.assertFalse(report['ok'])
+        self.assertTrue(report['warnings'])
+        non_muse.locator.assert_not_called()
+
+        # Chat mode: required present, optional absent, one broken selector warned
+        chat_page = MagicMock(url='https://muse.ai/thread/new')
+        cfg.with_name.return_value.exists.return_value = True
+        cfg.with_name.return_value.read_text.return_value = 'chat'
+        counts = {'chat_marker': 1, 'chat_input': 1, 'upload_ref_btn': 2, 'chat_send': 0}
+        def locator(sel):
+            key = next(k for k, v in driver.sel.items() if v == sel)
+            if key == 'download_item':
+                return MagicMock(count=MagicMock(side_effect=Error('bad selector')))
+            return MagicMock(count=lambda: counts.get(key, 0))
+        chat_page.locator.side_effect = locator
+        browser.return_value.__enter__.return_value = (MagicMock(), chat_page, cfg)
+        report = driver.probe_selectors(1)
+        self.assertFalse(report['ok'])
+        self.assertEqual(report['mode'], 'chat')
+        self.assertEqual(report['matched'], {'chat_marker': 1, 'chat_input': 1, 'upload_ref_btn': 2})
+        self.assertEqual(report['missing'], [])
+        self.assertIn('chat_send', report['optional_missing'])
+        self.assertTrue(any('download_item' in w for w in report['warnings']))
+
+        # Missing required input + login marker flagged
+        counts.update(chat_input=0, login_marker=1)
+        chat_page.locator.side_effect = lambda sel: MagicMock(
+            count=lambda: counts.get(next(k for k, v in driver.sel.items() if v == sel), 0))
+        report = driver.probe_selectors(1)
+        self.assertFalse(report['ok'])
+        self.assertIn('chat_input', report['missing'])
+        self.assertIn('Chưa đăng nhập Muse', report['warnings'])
