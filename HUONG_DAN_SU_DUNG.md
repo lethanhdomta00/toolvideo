@@ -78,12 +78,12 @@ Bấm **Lưu nháp**. Studio chuyển sang **Dựng & duyệt**. Đến đây m�
 1. Mở **Tài khoản**. Nếu đã có tài khoản, dùng lại dòng đó. Nếu chưa có, điền tên gợi nhớ, ví dụ `ADMIN`, rồi bấm **Thêm tài khoản**. Ô này chỉ cần tên gợi nhớ.
 2. Bấm **Mở Chrome**. Trong cửa sổ vừa mở, đăng nhập Muse và đợi thấy ô **Message**. Làm xác minh nếu Muse yêu cầu.
 3. Giữ cửa sổ đó mở, quay về **Studio → Tài khoản → Tiếp tục**. Chrome có thể tự đóng sau khi kiểm tra.
-4. Khi thấy **Đã nhận diện Chat**, kiểm tra lại hàng đợi rồi chọn **Bật tạo video qua Chat**. Đọc danh sách hiện ra trước khi xác nhận. Nếu đã thấy **Sẵn sàng**, bỏ qua bước bật.
+4. Khi thấy **Đã nhận diện Chat**, có thể bấm **Kiểm tra selector** (chỉ đọc, không gửi prompt hay tốn lượt) để xác nhận ô nhập, ảnh ref và cảnh báo phiên khớp trên trang Muse. Sau đó kiểm tra lại hàng đợi rồi chọn **Bật tạo video qua Chat**. Đọc danh sách hiện ra trước khi xác nhận. Nếu đã thấy **Sẵn sàng**, bỏ qua bước bật.
 5. Mở *Milo và chiếc khăn đỏ* từ **Gần đây** → **Dựng & duyệt → Tạo video**. Kiểm tra số clip giữ lại, số cảnh cần tạo và tài khoản. Chọn **Quay lại** để hủy hoặc **Tạo video** để xác nhận. Nếu đã thấy **Đang tạo** hoặc **Trong hàng đợi**, đừng bấm tạo lần nữa.
 
 > **Muốn Muse viết kịch bản trước?** Dừng tại **Đã nhận diện Chat** và làm theo [mục 3](#y-tuong). Nút viết kịch bản chỉ hiện khi có tài khoản ở trạng thái này và đã chọn thời lượng cụ thể.
 
-**Chọn tài khoản cho từng phim:** trong **Kịch bản → Tài khoản tạo video**, để **Tự chọn tài khoản rảnh** nếu muốn Studio tự điều phối. Chọn một tài khoản cụ thể để chỉ gửi cảnh của phim đó qua tài khoản này. Khi tài khoản bận hoặc hết phiên, dự án sẽ chờ. Để đổi mà vẫn giữ clip, tạm dừng phim, đợi các cảnh đang chạy xong rồi đổi trong **Dựng & duyệt**.
+**Chọn tài khoản cho từng phim:** trong **Kịch bản → Tài khoản tạo video**, để **Tự chọn tài khoản rảnh** nếu muốn Studio tự điều phối. Chọn một tài khoản cụ thể để chỉ gửi cảnh của phim đó qua tài khoản này. Khi tài khoản bận hoặc hết phiên, dự án sẽ chờ — hoặc tick **Dùng acc rảnh khác khi acc chính bận/lỗi** trong **Dựng & duyệt** nếu muốn tự chuyển sang tài khoản sẵn sàng khác. Để đổi tài khoản chính mà vẫn giữ clip, tạm dừng phim, đợi các cảnh đang chạy xong rồi đổi trong **Dựng & duyệt**.
 
 ### Bước 6 · Xem và tải phim
 
@@ -161,7 +161,7 @@ Với **5 giây mỗi cảnh** và chuyển cảnh `cut`:
 
 Chọn mốc có sẵn hoặc nhập **15–600 giây**. Số cảnh bằng thời lượng chia cho số giây mỗi cảnh, làm tròn lên. Ví dụ 62 giây cần 13 cảnh 5 giây, cắt 3 giây dư ở cuối nếu các clip đúng thời lượng. Chuyển cảnh hòa hình hoặc clip thực tế ngắn hơn có thể làm phim ngắn hơn dự kiến.
 
-Mỗi cảnh thường cần một lượt tạo. Studio kiểm tra thời lượng, hình đen, đứng hình và độ nét. Cảnh không đạt có thể được thử lại tối đa **2 lần**. Vì vậy số cảnh chỉ là dự kiến, không phải giới hạn chi phí. Thời gian tạo phim phụ thuộc vào Muse, tốc độ tải và máy của mày.
+Mỗi cảnh thường cần một lượt tạo. Studio kiểm tra thời lượng, tỉ lệ khung, hình đen, đứng hình và độ nét. Lỗi hình đen, đứng hình, mờ hoặc lệch nhân vật có thể thử lại tối đa **2 lần**. Riêng **chỉ sai thời lượng** (vượt ngưỡng `MUSE_DURATION_TOLERANCE`, mặc định 15%) sẽ chuyển thẳng **Cần duyệt** để tránh tốn thêm lượt; sai tỉ lệ khung chỉ ghi cảnh báo trong ghi chú cảnh. Vì vậy số cảnh chỉ là dự kiến, không phải giới hạn chi phí. Thời gian tạo phim phụ thuộc vào Muse, tốc độ tải và máy của mày.
 
 | Nút | Điều xảy ra |
 |---|---|
@@ -180,7 +180,7 @@ Mỗi cảnh thường cần một lượt tạo. Studio kiểm tra thời lư�
 **Đừng bấm Tạo lại ngay.** Trước hết, kiểm tra cuộc trò chuyện cũ để tránh dùng thêm lượt.
 
 1. Nếu cảnh vẫn **Đang tạo**, để Chrome mở. Có thể bấm ảnh xem trước một lần để hiện trình phát. Studio chờ kết quả tối đa khoảng 15 phút sau khi gửi.
-2. Nếu thấy **Kiểm tra lịch sử Muse**, Studio đã dừng vì chưa xác định được yêu cầu có tới Muse hay chưa. Đợi các cảnh đang chạy kết thúc. Mở **Dựng & duyệt** rồi chọn **Nhận lại MP4 từ Muse** nếu có clip trong cuộc trò chuyện cũ. Tài khoản đã dùng phải còn trong Studio và không bận.
+2. Nếu thấy **Kiểm tra lịch sử Muse**, Studio đã dừng vì chưa xác định được yêu cầu có tới Muse hay chưa. Đợi các cảnh đang chạy kết thúc. Mở **Dựng & duyệt** rồi bấm **Mở thread Muse ↗** (nếu cảnh đã lưu link cuộc trò chuyện) hoặc chọn **Nhận lại MP4 từ Muse** (tự mở lại thread đã lưu nếu có). Lưu ý: bấm **Tạo lại** sẽ xóa link thread cũ của các cảnh làm lại trong cùng chương. Tài khoản đã dùng phải còn trong Studio và không bận.
 3. Bấm **Nhận lại MP4 từ Muse**. Trong **đúng tab Chrome vừa mở**, chọn **Chats** và mở cuộc trò chuyện chứa clip, ví dụ *Short film about puppy*.
 4. Chọn **…** bên cạnh đúng clip → **Download / Tải xuống** trong **5 phút**. Giữ tab mở cho đến khi Studio nhận tệp. Không gửi lại mô tả.
 5. Quay về **Dựng & duyệt**. Studio kiểm tra clip và ghép phim khi đủ cảnh. Nếu còn cảnh khác, mở lại tài khoản rồi bật tạo qua Chat khi đã sẵn sàng.
@@ -204,7 +204,8 @@ Cách nhận lại bằng tay đã hoạt động với clip Milo dài 5 giây. 
 | Hết hạn mức, mất phiên hoặc có xác minh | Xử lý thủ công trong Chrome. Đợi hạn mức phục hồi nếu đã hết. Kiểm tra clip cũ trước khi bật lại. |
 | **Cần duyệt** | Đọc ghi chú dưới cảnh, xem video và khung cuối. Chọn **Duyệt** nếu dùng được hoặc **Tạo lại** nếu cần sửa. |
 | Không nghe thấy lời | Kiểm tra chế độ lồng tiếng, lời của từng cảnh, âm lượng trình phát và bản thu. Thử **Nghe** trước khi xuất. |
-| Ghép phim báo lỗi | Xem thông báo trong **Dựng & duyệt** và nhật ký **Tổng quan**. Kiểm tra dung lượng trống, clip gốc, tệp nhạc và độ dài lời đọc. Khi đủ clip, ưu tiên xuất lại từ clip cũ. |
+| Ghép phim báo lỗi | Xem thông báo trong **Dựng & duyệt** và lọc hoặc bấm **Xem thêm nhật ký** ở **Tổng quan**. Kiểm tra dung lượng trống, clip gốc, tệp nhạc và độ dài lời đọc. Khi đủ clip, ưu tiên xuất lại từ clip cũ. |
+| Muốn kiểm tra giao diện Muse trước khi chạy | Vào **Tài khoản** → **Kiểm tra selector** để xem thành phần nào đang khớp, thiếu hoặc có cảnh báo đăng nhập/CAPTCHA (không tốn lượt). |
 
 ## 9. Tệp nằm ở đâu và cách tắt Studio
 
@@ -218,6 +219,8 @@ Các đường dẫn sau nằm trong thư mục `muse-video-studio/`:
 | `data/assets/` | Ảnh nhân vật, bản thu và nhạc đã tải lên. |
 | `data/studio.db` | Dự án, trạng thái cảnh, tài khoản và nhật ký. |
 | `data/profiles/` | Phiên đăng nhập Chrome riêng của từng tài khoản. Gỡ tài khoản trong Studio vẫn giữ thư mục này. |
+
+**Dọn file cũ:** khi không có dự án hoặc lượt tạo đang chạy, vào **Tổng quan → Kiểm tra file rác** để xem số lượng và dung lượng file mồ côi cũ hơn 1 giờ (không nằm trong DB) rồi xác nhận xóa nếu cần.
 
 **Khi nghỉ:** lưu bản nháp hoặc tạm dừng, đợi cảnh đang chạy và bước xuất phim kết thúc rồi nhấn **Ctrl + C** ở Terminal. Lần sau chạy lại `bash start.sh`, mở **Tổng quan** và chọn dự án.
 
